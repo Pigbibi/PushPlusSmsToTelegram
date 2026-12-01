@@ -70,7 +70,7 @@ jobs:
         run: npm run forward
 
       - name: Scan state before storage
-        uses: Pigbibi/PrGovernance/pr-governance/actions/scan-before-publish@3fa5c60bad0631fa9ea6cefb0a52c911fdbdb542
+        uses: Pigbibi/PrGovernance/pr-governance/actions/scan-before-publish@8c101340aa4c19e634b59ed146341ed8aee42238
         with:
           path: .state
 
