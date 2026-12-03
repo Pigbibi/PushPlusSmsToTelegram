@@ -1,4 +1,4 @@
-name = "pushplus-sms-to-telegram"
+name = "replace-with-your-worker-name"
 main = "worker.js"
 compatibility_date = "2026-05-31"
 

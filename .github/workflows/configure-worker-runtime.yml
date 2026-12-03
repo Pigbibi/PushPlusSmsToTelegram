@@ -1,0 +1,81 @@
+name: Configure PushPlus Worker runtime secrets
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply runtime secret values to the existing Worker
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pushplus-worker-production
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    if: ${{ inputs.apply }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: worker-production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install pinned wrangler without deployment credentials
+        run: npm install --prefix "$RUNNER_TEMP/cloudflare-tools" --no-audit --no-fund wrangler@4.152.0
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply Worker runtime secrets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_WRANGLER_CONFIG: ${{ secrets.CLOUDFLARE_WRANGLER_CONFIG }}
+          CALLBACK_TOKEN: ${{ secrets.CALLBACK_TOKEN }}
+          HARDWARE_WEBHOOK_TOKEN: ${{ secrets.HARDWARE_WEBHOOK_TOKEN }}
+          INBOX_TOKEN: ${{ secrets.INBOX_TOKEN }}
+          PUSHPLUS_SECRET_KEY: ${{ secrets.PUSHPLUS_SECRET_KEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          SMSFORWARDER_WEBHOOK_SECRET: ${{ secrets.SMSFORWARDER_WEBHOOK_SECRET }}
+          STATE_SECRET: ${{ secrets.STATE_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_WRANGLER_CONFIG:-}" ]]; then
+            echo "Missing required worker-production Cloudflare configuration." >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$CLOUDFLARE_WRANGLER_CONFIG" > wrangler.local.jsonc
+          for name in CALLBACK_TOKEN HARDWARE_WEBHOOK_TOKEN INBOX_TOKEN PUSHPLUS_SECRET_KEY PUSHPLUS_TOKEN SMSFORWARDER_WEBHOOK_SECRET STATE_SECRET TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
+            value="${!name:-}"
+            if [[ -z "$value" ]]; then
+              continue
+            fi
+            log="$RUNNER_TEMP/pushplus-secret-${name}.log"
+            if ! printf '%s' "$value" | "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" secret put "$name" --config wrangler.local.jsonc >"$log" 2>&1; then
+              echo "Failed to update a Worker runtime secret; protected output was suppressed." >&2
+              exit 1
+            fi
+          done
+          echo "Worker runtime secrets applied."
+
+      - name: Clean up generated Worker configuration
+        if: ${{ always() }}
+        run: rm -f wrangler.local.jsonc

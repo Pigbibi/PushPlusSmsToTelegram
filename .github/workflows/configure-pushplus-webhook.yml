@@ -1,0 +1,59 @@
+name: Configure PushPlus webhook
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Update the PushPlus webhook target
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    if: ${{ inputs.apply }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pages-production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure webhook
+        env:
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          PUSHPLUS_SECRET_KEY: ${{ secrets.PUSHPLUS_SECRET_KEY }}
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          PUSHPLUS_WEBHOOK_BASE_URL: ${{ vars.PUSHPLUS_WEBHOOK_BASE_URL }}
+          PUSHPLUS_SET_USER_DEFAULT: ${{ vars.PUSHPLUS_SET_USER_DEFAULT || 'true' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PUSHPLUS_TOKEN:-}" || -z "${PUSHPLUS_SECRET_KEY:-}" || -z "${RELAY_TOKEN:-}" || -z "${PUSHPLUS_WEBHOOK_BASE_URL:-}" ]]; then
+            echo "Missing required PushPlus webhook configuration." >&2
+            exit 1
+          fi
+          case "$PUSHPLUS_WEBHOOK_BASE_URL" in
+            https://*) ;;
+            *) echo "PUSHPLUS_WEBHOOK_BASE_URL must use HTTPS" >&2; exit 1 ;;
+          esac
+          export PUSHPLUS_WEBHOOK_URL="${PUSHPLUS_WEBHOOK_BASE_URL%/}/${RELAY_TOKEN}"
+          log="$RUNNER_TEMP/pushplus-webhook-configure.log"
+          if ! npm run configure:pushplus >"$log" 2>&1; then
+            echo "PushPlus webhook configuration failed; protected output was suppressed." >&2
+            exit 1
+          fi
+          echo "PushPlus webhook configuration completed."

@@ -25,18 +25,20 @@ test('scheduled monitor checks production ingress quietly', () => {
 
 test('deployment exposes direct-ingress auth and bounded Telegram retry settings', () => {
   const workflow = read('.github/workflows/deploy.yml');
+  const runtimeWorkflow = read('.github/workflows/configure-worker-runtime.yml');
   const wrangler = read('wrangler.example.toml');
-  assert.match(workflow, /secrets\.SMSFORWARDER_WEBHOOK_SECRET/);
-  assert.match(workflow, /wrangler secret put SMSFORWARDER_WEBHOOK_SECRET/);
-  assert.match(workflow, /secrets\.HARDWARE_WEBHOOK_TOKEN/);
-  assert.match(workflow, /wrangler secret put HARDWARE_WEBHOOK_TOKEN/);
+  assert.match(workflow, /secrets\.CLOUDFLARE_WRANGLER_CONFIG/);
+  assert.doesNotMatch(workflow, /wrangler secret put/);
+  assert.match(runtimeWorkflow, /secrets\.SMSFORWARDER_WEBHOOK_SECRET/);
+  assert.match(runtimeWorkflow, /SMSFORWARDER_WEBHOOK_SECRET/);
+  assert.match(runtimeWorkflow, /secrets\.HARDWARE_WEBHOOK_TOKEN/);
+  assert.match(runtimeWorkflow, /HARDWARE_WEBHOOK_TOKEN/);
   for (const setting of [
     'SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS',
     'TELEGRAM_RETRY_ATTEMPTS',
     'TELEGRAM_RETRY_DELAY_MS',
     'TELEGRAM_TIMEOUT_MS',
   ]) {
-    assert.match(workflow, new RegExp(setting));
     assert.match(wrangler, new RegExp(setting));
   }
 });
