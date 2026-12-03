@@ -79,6 +79,14 @@ jobs:
           if (!kv.includes('FORWARDED_KV') || !durable.includes('INTERCEPT_LEASES')) {
             throw new Error('Worker configuration is missing required KV or Durable Object bindings');
           }
+          let defaultedMigrations = false;
+          if (!Array.isArray(config.migrations) || config.migrations.length === 0) {
+            config.migrations = [
+              { tag: 'v1', new_sqlite_classes: ['InterceptLeaseCoordinator'] },
+            ];
+            fs.writeFileSync('wrangler.local.jsonc', `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+            defaultedMigrations = true;
+          }
           let url;
           try {
             url = new URL(process.env.CLOUDFLARE_WORKER_URL);
@@ -96,6 +104,10 @@ jobs:
             vars_keys: vars.sort(),
             kv_bindings: kv,
             durable_object_bindings: durable,
+            migrations_count: config.migrations.length,
+            migrations_defaulted: defaultedMigrations,
+            migrations_has_sqlite: config.migrations.some((m) => Array.isArray(m.new_sqlite_classes)),
+            triggers_crons_count: (config.triggers?.crons ?? []).length,
           }, null, 2));
           JS
 
