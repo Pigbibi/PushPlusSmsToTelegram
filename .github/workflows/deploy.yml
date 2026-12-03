@@ -45,48 +45,50 @@ jobs:
           npm test
           npm run lint
 
-      - name: Materialize protected Worker configuration
+      - name: Materialize Worker configuration from tracked template
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_WRANGLER_CONFIG: ${{ secrets.CLOUDFLARE_WRANGLER_CONFIG }}
+          FORWARDED_KV_NAMESPACE_ID: ${{ secrets.FORWARDED_KV_NAMESPACE_ID }}
           CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME || '' }}
+          SMS_INTERCEPT_PRESETS: ${{ vars.SMS_INTERCEPT_PRESETS || '' }}
+          SMS_INTERCEPT_RULES: ${{ vars.SMS_INTERCEPT_RULES || '' }}
+          TELECOM_SMS_SENDER: ${{ vars.TELECOM_SMS_SENDER || '' }}
+          TELECOM_SUCCESS_SMS_SENDER: ${{ vars.TELECOM_SUCCESS_SMS_SENDER || '10000' }}
+          TELECOM_CONFIRM_PRODUCT_KEYWORD: ${{ vars.TELECOM_CONFIRM_PRODUCT_KEYWORD || '' }}
+          TELECOM_CONFIRM_PLAN_ID: ${{ vars.TELECOM_CONFIRM_PLAN_ID || '' }}
+          SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS: ${{ vars.SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS || '' }}
+          TELEGRAM_RETRY_ATTEMPTS: ${{ vars.TELEGRAM_RETRY_ATTEMPTS || '' }}
+          TELEGRAM_RETRY_DELAY_MS: ${{ vars.TELEGRAM_RETRY_DELAY_MS || '' }}
+          TELEGRAM_TIMEOUT_MS: ${{ vars.TELEGRAM_TIMEOUT_MS || '' }}
+          PUSHPLUS_RECOVERY_ENABLED: ${{ vars.PUSHPLUS_RECOVERY_ENABLED || '' }}
+          PUSHPLUS_RECOVERY_MODE: ${{ vars.PUSHPLUS_RECOVERY_MODE || '' }}
+          PUSHPLUS_RECOVERY_NOT_BEFORE: ${{ vars.PUSHPLUS_RECOVERY_NOT_BEFORE || '' }}
+          PUSHPLUS_RECOVERY_LOOKBACK_HOURS: ${{ vars.PUSHPLUS_RECOVERY_LOOKBACK_HOURS || '' }}
+          PUSHPLUS_RECOVERY_MIN_AGE_MINUTES: ${{ vars.PUSHPLUS_RECOVERY_MIN_AGE_MINUTES || '' }}
+          PUSHPLUS_RECOVERY_PAGE_SIZE: ${{ vars.PUSHPLUS_RECOVERY_PAGE_SIZE || '' }}
+          PUSHPLUS_RECOVERY_MAX_PAGES: ${{ vars.PUSHPLUS_RECOVERY_MAX_PAGES || '' }}
+          PUSHPLUS_RECOVERY_MAX_MESSAGES: ${{ vars.PUSHPLUS_RECOVERY_MAX_MESSAGES || '' }}
+          PUSHPLUS_RECOVERY_TITLE_KEYWORD: ${{ vars.PUSHPLUS_RECOVERY_TITLE_KEYWORD || '' }}
+          PUSHPLUS_RECOVERY_ALERT_ENABLED: ${{ vars.PUSHPLUS_RECOVERY_ALERT_ENABLED || '' }}
+          PUSHPLUS_CLEANUP_ENABLED: ${{ vars.PUSHPLUS_CLEANUP_ENABLED || '' }}
+          PUSHPLUS_CLEANUP_RETENTION_DAYS: ${{ vars.PUSHPLUS_CLEANUP_RETENTION_DAYS || '' }}
+          PUSHPLUS_CLEANUP_PAGE_SIZE: ${{ vars.PUSHPLUS_CLEANUP_PAGE_SIZE || '' }}
+          PUSHPLUS_CLEANUP_MAX_PAGES: ${{ vars.PUSHPLUS_CLEANUP_MAX_PAGES || '' }}
+          PUSHPLUS_CLEANUP_MAX_DELETES: ${{ vars.PUSHPLUS_CLEANUP_MAX_DELETES || '' }}
+          PUSHPLUS_CLEANUP_TITLE_KEYWORD: ${{ vars.PUSHPLUS_CLEANUP_TITLE_KEYWORD || '' }}
+          PUSHPLUS_CLEANUP_REQUIRE_FORWARDED: ${{ vars.PUSHPLUS_CLEANUP_REQUIRE_FORWARDED || '' }}
         run: |
           set -euo pipefail
-          if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_WRANGLER_CONFIG:-}" || -z "${CLOUDFLARE_WORKER_URL:-}" ]]; then
-            echo "Missing required worker-production configuration." >&2
+          if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${FORWARDED_KV_NAMESPACE_ID:-}" || -z "${CLOUDFLARE_WORKER_URL:-}" ]]; then
+            echo "Missing required web-production Worker configuration." >&2
             exit 1
           fi
           umask 077
-          printf '%s\n' "$CLOUDFLARE_WRANGLER_CONFIG" > wrangler.local.jsonc
           node --input-type=module - <<'JS'
           import fs from 'node:fs';
-          const config = JSON.parse(fs.readFileSync('wrangler.local.jsonc', 'utf8'));
-          if (config.account_id && config.account_id !== process.env.CLOUDFLARE_ACCOUNT_ID) {
-            throw new Error('Worker configuration account does not match CLOUDFLARE_ACCOUNT_ID');
-          }
-          const secretNames = [
-            'CALLBACK_TOKEN', 'HARDWARE_WEBHOOK_TOKEN', 'INBOX_TOKEN',
-            'PUSHPLUS_SECRET_KEY', 'PUSHPLUS_TOKEN', 'SMSFORWARDER_WEBHOOK_SECRET',
-            'STATE_SECRET', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID',
-          ];
-          const vars = Object.keys(config.vars ?? {});
-          if (secretNames.some((name) => vars.includes(name))) {
-            throw new Error('Runtime secrets must stay in Cloudflare Worker Secrets');
-          }
-          const kv = (config.kv_namespaces ?? []).map((item) => item.binding);
-          const durable = (config.durable_objects?.bindings ?? []).map((item) => item.name);
-          if (!kv.includes('FORWARDED_KV') || !durable.includes('INTERCEPT_LEASES')) {
-            throw new Error('Worker configuration is missing required KV or Durable Object bindings');
-          }
-          let defaultedMigrations = false;
-          if (!Array.isArray(config.migrations) || config.migrations.length === 0) {
-            config.migrations = [
-              { tag: 'v1', new_sqlite_classes: ['InterceptLeaseCoordinator'] },
-            ];
-            fs.writeFileSync('wrangler.local.jsonc', `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-            defaultedMigrations = true;
-          }
+
           let url;
           try {
             url = new URL(process.env.CLOUDFLARE_WORKER_URL);
@@ -96,18 +98,86 @@ jobs:
           if (url.protocol !== 'https:' || url.username || url.password) {
             throw new Error('CLOUDFLARE_WORKER_URL must be an HTTPS origin without credentials');
           }
+
+          const workerName = (process.env.CLOUDFLARE_WORKER_NAME || url.hostname.split('.')[0] || '').trim();
+          if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(workerName)) {
+            throw new Error('Derived Worker name is invalid');
+          }
+
+          const kvId = process.env.FORWARDED_KV_NAMESPACE_ID.trim();
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID.trim();
+          if (!/^[a-f0-9]{32}$/i.test(kvId) || !/^[a-f0-9]{32}$/i.test(accountId)) {
+            throw new Error('Cloudflare account ID and KV namespace ID must be 32-character hex strings');
+          }
+
           console.log(`::add-mask::${url.origin}`);
           console.log(`::add-mask::${url.hostname}`);
+          console.log(`::add-mask::${workerName}`);
           fs.appendFileSync(process.env.GITHUB_ENV, `CLOUDFLARE_WORKER_ORIGIN=${url.origin}\n`);
+
+          const optionalVarKeys = [
+            'SMS_INTERCEPT_PRESETS',
+            'SMS_INTERCEPT_RULES',
+            'TELECOM_SMS_SENDER',
+            'TELECOM_SUCCESS_SMS_SENDER',
+            'TELECOM_CONFIRM_PRODUCT_KEYWORD',
+            'TELECOM_CONFIRM_PLAN_ID',
+            'SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS',
+            'TELEGRAM_RETRY_ATTEMPTS',
+            'TELEGRAM_RETRY_DELAY_MS',
+            'TELEGRAM_TIMEOUT_MS',
+            'PUSHPLUS_RECOVERY_ENABLED',
+            'PUSHPLUS_RECOVERY_MODE',
+            'PUSHPLUS_RECOVERY_NOT_BEFORE',
+            'PUSHPLUS_RECOVERY_LOOKBACK_HOURS',
+            'PUSHPLUS_RECOVERY_MIN_AGE_MINUTES',
+            'PUSHPLUS_RECOVERY_PAGE_SIZE',
+            'PUSHPLUS_RECOVERY_MAX_PAGES',
+            'PUSHPLUS_RECOVERY_MAX_MESSAGES',
+            'PUSHPLUS_RECOVERY_TITLE_KEYWORD',
+            'PUSHPLUS_RECOVERY_ALERT_ENABLED',
+            'PUSHPLUS_CLEANUP_ENABLED',
+            'PUSHPLUS_CLEANUP_RETENTION_DAYS',
+            'PUSHPLUS_CLEANUP_PAGE_SIZE',
+            'PUSHPLUS_CLEANUP_MAX_PAGES',
+            'PUSHPLUS_CLEANUP_MAX_DELETES',
+            'PUSHPLUS_CLEANUP_TITLE_KEYWORD',
+            'PUSHPLUS_CLEANUP_REQUIRE_FORWARDED',
+          ];
+
+          let toml = fs.readFileSync('wrangler.example.toml', 'utf8');
+          if (!toml.includes('name = "replace-with-your-worker-name"') || !toml.includes('id = "replace-with-your-kv-namespace-id"')) {
+            throw new Error('wrangler.example.toml is missing expected placeholder fields');
+          }
+          toml = toml.replace(
+            'name = "replace-with-your-worker-name"',
+            `name = ${JSON.stringify(workerName)}\naccount_id = ${JSON.stringify(accountId)}`,
+          );
+          toml = toml.replace(
+            'id = "replace-with-your-kv-namespace-id"',
+            `id = ${JSON.stringify(kvId)}`,
+          );
+
+          const appliedVars = [];
+          const extraLines = [];
+          for (const key of optionalVarKeys) {
+            const val = process.env[key];
+            if (val !== undefined && val !== '') {
+              extraLines.push(`${key} = ${JSON.stringify(val)}`);
+              appliedVars.push(key);
+            }
+          }
+          if (extraLines.length > 0) {
+            toml = toml.replace('[vars]\n', `[vars]\n${extraLines.join('\n')}\n`);
+          }
+
+          fs.writeFileSync('wrangler.local.toml', toml, { mode: 0o600 });
           console.log('Sanitized config summary:', JSON.stringify({
-            worker_name_configured: Boolean(config.name),
-            vars_keys: vars.sort(),
-            kv_bindings: kv,
-            durable_object_bindings: durable,
-            migrations_count: config.migrations.length,
-            migrations_defaulted: defaultedMigrations,
-            migrations_has_sqlite: config.migrations.some((m) => Array.isArray(m.new_sqlite_classes)),
-            triggers_crons_count: (config.triggers?.crons ?? []).length,
+            source_template: 'wrangler.example.toml',
+            worker_name_configured: true,
+            kv_bindings: ['FORWARDED_KV'],
+            durable_object_bindings: ['INTERCEPT_LEASES'],
+            applied_var_keys: appliedVars.sort(),
           }, null, 2));
           JS
 
@@ -119,7 +189,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/pushplus-worker-dry-run.log"
-          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deploy --config wrangler.local.jsonc --dry-run --outdir "$RUNNER_TEMP/pushplus-worker-dry-run" >"$log" 2>&1; then
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deploy --config wrangler.local.toml --dry-run --outdir "$RUNNER_TEMP/pushplus-worker-dry-run" >"$log" 2>&1; then
             echo "Worker dry-run failed; protected output was suppressed." >&2
             exit 1
           fi
@@ -134,7 +204,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/pushplus-worker-deploy.log"
-          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deploy --config wrangler.local.jsonc >"$log" 2>&1; then
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deploy --config wrangler.local.toml >"$log" 2>&1; then
             echo "Worker deployment failed; printing fixed-schema error diagnostics:" >&2
             node - "$log" <<'JS' >&2
           const fs = require('node:fs');
@@ -165,7 +235,7 @@ jobs:
           deployments="$RUNNER_TEMP/pushplus-worker-deployments.json"
           version="$RUNNER_TEMP/pushplus-worker-version.json"
           log="$RUNNER_TEMP/pushplus-worker-readback.log"
-          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deployments list --config wrangler.local.jsonc --json >"$deployments" 2>"$log"; then
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deployments list --config wrangler.local.toml --json >"$deployments" 2>"$log"; then
             echo "Worker deployment readback failed; protected output was suppressed." >&2
             exit 1
           fi
@@ -180,7 +250,7 @@ jobs:
           JS
           )"
           echo "::add-mask::$latest_version_id"
-          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" versions view "$latest_version_id" --config wrangler.local.jsonc --json >"$version" 2>"$log"; then
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" versions view "$latest_version_id" --config wrangler.local.toml --json >"$version" 2>"$log"; then
             echo "Worker version readback failed; protected output was suppressed." >&2
             exit 1
           fi
@@ -214,4 +284,4 @@ jobs:
 
       - name: Clean up generated Worker configuration
         if: ${{ always() }}
-        run: rm -f wrangler.local.jsonc
+        run: rm -f wrangler.local.toml
