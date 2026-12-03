@@ -38,12 +38,13 @@ the protected `web-production` GitHub Environment. Provision `web-production`
 with:
 
 - Secrets: `CLOUDFLARE_ACCOUNT_ID`, a single-account, repo-scoped
-  `CLOUDFLARE_API_TOKEN` limited to Workers Scripts Edit and Cloudflare Pages
-  Edit (never reused across accounts or repositories), and
-  `CLOUDFLARE_WRANGLER_CONFIG` containing the complete Worker deployment
-  configuration (keep Worker secrets out of the configuration's `vars` map).
-- Variables: `CLOUDFLARE_WORKER_URL`, `CLOUDFLARE_PAGES_PROJECT`, and
-  `CLOUDFLARE_PAGES_URL`.
+  `CLOUDFLARE_API_TOKEN` limited to the Worker and Pages permissions required
+  by this repository, and `FORWARDED_KV_NAMESPACE_ID` (stored as a secret so
+  `deploy.yml` can render `wrangler.local.toml` directly from tracked
+  `wrangler.example.toml` without maintaining an opaque JSON config secret).
+- Variables: `CLOUDFLARE_WORKER_URL` (and optional `CLOUDFLARE_WORKER_NAME`),
+  `CLOUDFLARE_PAGES_PROJECT`, `CLOUDFLARE_PAGES_URL`, plus the non-sensitive
+  filter, retry, recovery, and cleanup variables.
 
 The explicit runtime-configuration workflows (`configure-worker-runtime.yml`,
 `configure-pages-runtime.yml`, and `configure-pushplus-webhook.yml`) continue
