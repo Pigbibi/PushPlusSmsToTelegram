@@ -1,5 +1,3 @@
-const DEFAULT_WORKER_ORIGIN = 'https://pushplus-sms-to-telegram.pigbibi.workers.dev';
-
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -37,7 +35,10 @@ export default {
       return jsonResponse({ code: 401, msg: 'unauthorized' }, 401);
     }
 
-    const workerOrigin = env.WORKER_ORIGIN || DEFAULT_WORKER_ORIGIN;
+    if (!env.WORKER_ORIGIN) {
+      return jsonResponse({ code: 503, msg: 'relay not configured' }, 503);
+    }
+    const workerOrigin = env.WORKER_ORIGIN;
     const target = new URL(`/pushplus/webhook/${encodeURIComponent(token)}`, workerOrigin);
     const upstream = await fetch(target, {
       method: request.method,

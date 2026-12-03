@@ -95,11 +95,10 @@ Those values are separate from secrets stored in a Worker deployment.
 | Setting | Required | Purpose |
 | --- | --- | --- |
 | `RELAY_TOKEN` | yes | Authenticates requests accepted by the relay |
-| `WORKER_ORIGIN` | yes for forks | Origin of the destination Worker |
+| `WORKER_ORIGIN` | yes | Origin of the destination Worker |
 
-The bundled relay falls back to a maintainer deployment when `WORKER_ORIGIN` is
-absent. Every fork or independent deployment must override it with its own
-Worker origin.
+Every deployment must configure `WORKER_ORIGIN` explicitly with the origin of
+its destination Worker.
 
 ## Message filters
 

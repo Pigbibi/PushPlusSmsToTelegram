@@ -1,0 +1,66 @@
+name: Configure PushPlus Pages runtime secret
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply the relay token to the existing Pages project
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pushplus-pages-production
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    if: ${{ inputs.apply }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pages-production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install pinned wrangler without deployment credentials
+        run: npm install --prefix "$RUNNER_TEMP/cloudflare-tools" --no-audit --no-fund wrangler@4.152.0
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply Pages relay token
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_PAGES_PROJECT:-}" || -z "${CLOUDFLARE_WORKER_URL:-}" || -z "${RELAY_TOKEN:-}" ]]; then
+            echo "Missing required pages-production configuration." >&2
+            exit 1
+          fi
+          log="$RUNNER_TEMP/pushplus-pages-secret.log"
+          if ! printf '%s' "$RELAY_TOKEN" | "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" pages secret put RELAY_TOKEN --project-name "$CLOUDFLARE_PAGES_PROJECT" >"$log" 2>&1; then
+            echo "Failed to update the Pages runtime secret; protected output was suppressed." >&2
+            exit 1
+          fi
+          if ! printf '%s' "$CLOUDFLARE_WORKER_URL" | "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" pages secret put WORKER_ORIGIN --project-name "$CLOUDFLARE_PAGES_PROJECT" >"$log" 2>&1; then
+            echo "Failed to update the Pages Worker origin; protected output was suppressed." >&2
+            exit 1
+          fi
+          echo "Pages runtime configuration applied."
