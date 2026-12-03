@@ -48,10 +48,11 @@ with:
 The explicit runtime-configuration workflows (`configure-worker-runtime.yml`,
 `configure-pages-runtime.yml`, and `configure-pushplus-webhook.yml`) continue
 to use the separate `worker-production` and `pages-production` GitHub
-Environments, keeping application credentials as GitHub Secrets and
-`PUSHPLUS_WEBHOOK_BASE_URL` as a protected variable in `pages-production`. The
-Pages relay fails closed until `WORKER_ORIGIN` has been applied by
-`configure-pages-runtime.yml`.
+Environments.
+
+Application credentials remain GitHub Secrets, and `PUSHPLUS_WEBHOOK_BASE_URL`
+stays a protected variable in `pages-production`. The Pages relay fails closed
+until `WORKER_ORIGIN` has been applied by `configure-pages-runtime.yml`.
 
 Both deployment workflows default to dry-run. A production run performs a
 Cloudflare readback and HTTP verification before it succeeds.
