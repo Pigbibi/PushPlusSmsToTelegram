@@ -52,6 +52,10 @@ jobs:
           FORWARDED_KV_NAMESPACE_ID: ${{ secrets.FORWARDED_KV_NAMESPACE_ID }}
           CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
           CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME || '' }}
+          MESSAGE_BODY_KEYWORD: ${{ vars.MESSAGE_BODY_KEYWORD || '' }}
+          MESSAGE_BODY_KEYWORD_DISABLED: ${{ vars.MESSAGE_BODY_KEYWORD_DISABLED || '' }}
+          MESSAGE_TITLE_KEYWORD: ${{ vars.MESSAGE_TITLE_KEYWORD || '' }}
+          MESSAGE_TITLE_KEYWORD_DISABLED: ${{ vars.MESSAGE_TITLE_KEYWORD_DISABLED || '' }}
           SMS_INTERCEPT_PRESETS: ${{ vars.SMS_INTERCEPT_PRESETS || '' }}
           SMS_INTERCEPT_RULES: ${{ vars.SMS_INTERCEPT_RULES || '' }}
           TELECOM_SMS_SENDER: ${{ vars.TELECOM_SMS_SENDER || '' }}
@@ -159,6 +163,21 @@ jobs:
           );
 
           const appliedVars = [];
+          for (const [key, defaultLine] of [
+            ['MESSAGE_BODY_KEYWORD', 'MESSAGE_BODY_KEYWORD = "#SMS"'],
+            ['MESSAGE_TITLE_KEYWORD', 'MESSAGE_TITLE_KEYWORD = "短信转发"'],
+          ]) {
+            const disabled = String(process.env[`${key}_DISABLED`] || '').toLowerCase() === 'true';
+            const val = process.env[key];
+            if (disabled) {
+              toml = toml.replace(defaultLine, `${key} = ""`);
+              appliedVars.push(key);
+            } else if (val !== undefined && val !== '') {
+              toml = toml.replace(defaultLine, `${key} = ${JSON.stringify(val)}`);
+              appliedVars.push(key);
+            }
+          }
+
           const extraLines = [];
           for (const key of optionalVarKeys) {
             const val = process.env[key];

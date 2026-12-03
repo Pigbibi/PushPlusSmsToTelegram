@@ -27,7 +27,8 @@ test('deployment exposes direct-ingress auth and bounded Telegram retry settings
   const workflow = read('.github/workflows/deploy.yml');
   const runtimeWorkflow = read('.github/workflows/configure-worker-runtime.yml');
   const wrangler = read('wrangler.example.toml');
-  assert.match(workflow, /secrets\.CLOUDFLARE_WRANGLER_CONFIG/);
+  assert.match(workflow, /secrets\.FORWARDED_KV_NAMESPACE_ID/);
+  assert.match(workflow, /wrangler\.example\.toml/);
   assert.doesNotMatch(workflow, /wrangler secret put/);
   assert.match(runtimeWorkflow, /secrets\.SMSFORWARDER_WEBHOOK_SECRET/);
   assert.match(runtimeWorkflow, /SMSFORWARDER_WEBHOOK_SECRET/);
