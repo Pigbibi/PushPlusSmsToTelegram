@@ -33,21 +33,25 @@ GitHub deployment is split by permission and side effect:
   protected Worker origin in Pages.
 - `configure-pushplus-webhook.yml` explicitly changes the PushPlus webhook.
 
-Use separate `worker-production` and `pages-production` GitHub Environments.
-Each keeps the standard `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`
-secret names, but the Worker token is limited to Workers Scripts Edit and the
-Pages token is limited to Pages Edit. Do not reuse either token across accounts
-or repositories.
+Both deployment workflows (`deploy.yml` and `cloudflare-pages-deploy.yml`) use
+the protected `web-production` GitHub Environment. Provision `web-production`
+with:
 
-`worker-production` also requires `CLOUDFLARE_WRANGLER_CONFIG` containing the
-complete deployment configuration and a protected `CLOUDFLARE_WORKER_URL`
-variable. Keep Worker secrets out of the configuration's `vars` map.
+- Secrets: `CLOUDFLARE_ACCOUNT_ID`, a single-account, repo-scoped
+  `CLOUDFLARE_API_TOKEN` limited to Workers Scripts Edit and Cloudflare Pages
+  Edit (never reused across accounts or repositories), and
+  `CLOUDFLARE_WRANGLER_CONFIG` containing the complete Worker deployment
+  configuration (keep Worker secrets out of the configuration's `vars` map).
+- Variables: `CLOUDFLARE_WORKER_URL`, `CLOUDFLARE_PAGES_PROJECT`, and
+  `CLOUDFLARE_PAGES_URL`.
 
-`pages-production` requires protected `CLOUDFLARE_PAGES_PROJECT`,
-`CLOUDFLARE_PAGES_URL`, `CLOUDFLARE_WORKER_URL`, and
-`PUSHPLUS_WEBHOOK_BASE_URL` variables. Application credentials remain GitHub
-Secrets. The Pages relay fails closed until `WORKER_ORIGIN` has been applied by
-the runtime configuration workflow.
+The explicit runtime-configuration workflows (`configure-worker-runtime.yml`,
+`configure-pages-runtime.yml`, and `configure-pushplus-webhook.yml`) continue
+to use the separate `worker-production` and `pages-production` GitHub
+Environments, keeping application credentials as GitHub Secrets and
+`PUSHPLUS_WEBHOOK_BASE_URL` as a protected variable in `pages-production`. The
+Pages relay fails closed until `WORKER_ORIGIN` has been applied by
+`configure-pages-runtime.yml`.
 
 Both deployment workflows default to dry-run. A production run performs a
 Cloudflare readback and HTTP verification before it succeeds.
