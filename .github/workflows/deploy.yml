@@ -1,191 +1,191 @@
-name: Deploy active PushPlus relay
+name: Deploy active PushPlus Worker
 
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and package without publishing
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: pushplus-sms-to-telegram-deploy
+  group: pushplus-worker-production
   cancel-in-progress: false
 
 jobs:
   deploy:
+    name: Build and Deploy Worker
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CALLBACK_TOKEN: ${{ secrets.CALLBACK_TOKEN }}
-      RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
-      FORWARDED_KV_NAMESPACE_ID: ${{ secrets.FORWARDED_KV_NAMESPACE_ID }}
-      INBOX_TOKEN: ${{ secrets.INBOX_TOKEN }}
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      STATE_SECRET: ${{ secrets.STATE_SECRET }}
-      PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
-      PUSHPLUS_SECRET_KEY: ${{ secrets.PUSHPLUS_SECRET_KEY }}
-      SMSFORWARDER_WEBHOOK_SECRET: ${{ secrets.SMSFORWARDER_WEBHOOK_SECRET }}
-      HARDWARE_WEBHOOK_TOKEN: ${{ secrets.HARDWARE_WEBHOOK_TOKEN }}
-      PUSHPLUS_WEBHOOK_URL: https://pushplus-sms-to-telegram.pages.dev/pushplus/webhook/${{ secrets.RELAY_TOKEN }}
-      PUSHPLUS_WEBHOOK_BASE_URL: ${{ vars.PUSHPLUS_WEBHOOK_BASE_URL || '' }}
-      PUSHPLUS_SET_USER_DEFAULT: ${{ vars.PUSHPLUS_SET_USER_DEFAULT || 'true' }}
-      SMS_INTERCEPT_PRESETS: ${{ vars.SMS_INTERCEPT_PRESETS || '' }}
-      SMS_INTERCEPT_RULES: ${{ vars.SMS_INTERCEPT_RULES || '' }}
-      TELECOM_SMS_SENDER: ${{ vars.TELECOM_SMS_SENDER || '' }}
-      TELECOM_SUCCESS_SMS_SENDER: ${{ vars.TELECOM_SUCCESS_SMS_SENDER || '10000' }}
-      TELECOM_CONFIRM_PRODUCT_KEYWORD: ${{ vars.TELECOM_CONFIRM_PRODUCT_KEYWORD || '' }}
-      TELECOM_CONFIRM_PLAN_ID: ${{ vars.TELECOM_CONFIRM_PLAN_ID || '' }}
-      SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS: ${{ vars.SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS || '' }}
-      TELEGRAM_RETRY_ATTEMPTS: ${{ vars.TELEGRAM_RETRY_ATTEMPTS || '' }}
-      TELEGRAM_RETRY_DELAY_MS: ${{ vars.TELEGRAM_RETRY_DELAY_MS || '' }}
-      TELEGRAM_TIMEOUT_MS: ${{ vars.TELEGRAM_TIMEOUT_MS || '' }}
-      PUSHPLUS_RECOVERY_ENABLED: ${{ vars.PUSHPLUS_RECOVERY_ENABLED || '' }}
-      PUSHPLUS_RECOVERY_MODE: ${{ vars.PUSHPLUS_RECOVERY_MODE || '' }}
-      PUSHPLUS_RECOVERY_NOT_BEFORE: ${{ vars.PUSHPLUS_RECOVERY_NOT_BEFORE || '' }}
-      PUSHPLUS_RECOVERY_LOOKBACK_HOURS: ${{ vars.PUSHPLUS_RECOVERY_LOOKBACK_HOURS || '' }}
-      PUSHPLUS_RECOVERY_MIN_AGE_MINUTES: ${{ vars.PUSHPLUS_RECOVERY_MIN_AGE_MINUTES || '' }}
-      PUSHPLUS_RECOVERY_PAGE_SIZE: ${{ vars.PUSHPLUS_RECOVERY_PAGE_SIZE || '' }}
-      PUSHPLUS_RECOVERY_MAX_PAGES: ${{ vars.PUSHPLUS_RECOVERY_MAX_PAGES || '' }}
-      PUSHPLUS_RECOVERY_MAX_MESSAGES: ${{ vars.PUSHPLUS_RECOVERY_MAX_MESSAGES || '' }}
-      PUSHPLUS_RECOVERY_TITLE_KEYWORD: ${{ vars.PUSHPLUS_RECOVERY_TITLE_KEYWORD || '' }}
-      PUSHPLUS_RECOVERY_ALERT_ENABLED: ${{ vars.PUSHPLUS_RECOVERY_ALERT_ENABLED || '' }}
-      PUSHPLUS_CLEANUP_ENABLED: ${{ vars.PUSHPLUS_CLEANUP_ENABLED || '' }}
-      PUSHPLUS_CLEANUP_RETENTION_DAYS: ${{ vars.PUSHPLUS_CLEANUP_RETENTION_DAYS || '' }}
-      PUSHPLUS_CLEANUP_PAGE_SIZE: ${{ vars.PUSHPLUS_CLEANUP_PAGE_SIZE || '' }}
-      PUSHPLUS_CLEANUP_MAX_PAGES: ${{ vars.PUSHPLUS_CLEANUP_MAX_PAGES || '' }}
-      PUSHPLUS_CLEANUP_MAX_DELETES: ${{ vars.PUSHPLUS_CLEANUP_MAX_DELETES || '' }}
-      PUSHPLUS_CLEANUP_TITLE_KEYWORD: ${{ vars.PUSHPLUS_CLEANUP_TITLE_KEYWORD || '' }}
-      PUSHPLUS_CLEANUP_REQUIRE_FORWARDED: ${{ vars.PUSHPLUS_CLEANUP_REQUIRE_FORWARDED || '' }}
-
+    environment: worker-production
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
 
-      - run: npm ci
-      - run: npm test
-      - run: npm run lint
+      - name: Install pinned wrangler without deployment credentials
+        run: npm install --prefix "$RUNNER_TEMP/cloudflare-tools" --no-audit --no-fund wrangler@4.152.0
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests and lint
+        run: |
+          npm test
+          npm run lint
+
+      - name: Materialize protected Worker configuration
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_WRANGLER_CONFIG: ${{ secrets.CLOUDFLARE_WRANGLER_CONFIG }}
+          CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_WRANGLER_CONFIG:-}" || -z "${CLOUDFLARE_WORKER_URL:-}" ]]; then
+            echo "Missing required worker-production configuration." >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$CLOUDFLARE_WRANGLER_CONFIG" > wrangler.local.jsonc
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          const config = JSON.parse(fs.readFileSync('wrangler.local.jsonc', 'utf8'));
+          if (config.account_id && config.account_id !== process.env.CLOUDFLARE_ACCOUNT_ID) {
+            throw new Error('Worker configuration account does not match CLOUDFLARE_ACCOUNT_ID');
+          }
+          const secretNames = [
+            'CALLBACK_TOKEN', 'HARDWARE_WEBHOOK_TOKEN', 'INBOX_TOKEN',
+            'PUSHPLUS_SECRET_KEY', 'PUSHPLUS_TOKEN', 'SMSFORWARDER_WEBHOOK_SECRET',
+            'STATE_SECRET', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID',
+          ];
+          const vars = Object.keys(config.vars ?? {});
+          if (secretNames.some((name) => vars.includes(name))) {
+            throw new Error('Runtime secrets must stay in Cloudflare Worker Secrets');
+          }
+          const kv = (config.kv_namespaces ?? []).map((item) => item.binding);
+          const durable = (config.durable_objects?.bindings ?? []).map((item) => item.name);
+          if (!kv.includes('FORWARDED_KV') || !durable.includes('INTERCEPT_LEASES')) {
+            throw new Error('Worker configuration is missing required KV or Durable Object bindings');
+          }
+          let url;
+          try {
+            url = new URL(process.env.CLOUDFLARE_WORKER_URL);
+          } catch {
+            throw new Error('CLOUDFLARE_WORKER_URL must be a valid URL');
+          }
+          if (url.protocol !== 'https:' || url.username || url.password) {
+            throw new Error('CLOUDFLARE_WORKER_URL must be an HTTPS origin without credentials');
+          }
+          console.log(`::add-mask::${url.origin}`);
+          console.log(`::add-mask::${url.hostname}`);
+          fs.appendFileSync(process.env.GITHUB_ENV, `CLOUDFLARE_WORKER_ORIGIN=${url.origin}\n`);
+          console.log('Sanitized config summary:', JSON.stringify({
+            worker_name_configured: Boolean(config.name),
+            vars_keys: vars.sort(),
+            kv_bindings: kv,
+            durable_object_bindings: durable,
+          }, null, 2));
+          JS
+
+      - name: Dry-run Worker deployment
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/pushplus-worker-dry-run.log"
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deploy --config wrangler.local.jsonc --dry-run --outdir "$RUNNER_TEMP/pushplus-worker-dry-run" >"$log" 2>&1; then
+            echo "Worker dry-run failed; protected output was suppressed." >&2
+            exit 1
+          fi
+          echo "Worker dry-run completed."
 
       - name: Deploy Worker
+        if: ${{ !inputs.dry_run }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
         run: |
           set -euo pipefail
-          test -n "$FORWARDED_KV_NAMESPACE_ID"
-          cp wrangler.example.toml wrangler.toml
-          python3 - <<'PY'
-          import os
-          import json
-          from pathlib import Path
+          log="$RUNNER_TEMP/pushplus-worker-deploy.log"
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deploy --config wrangler.local.jsonc >"$log" 2>&1; then
+            echo "Worker deployment failed; protected output was suppressed." >&2
+            exit 1
+          fi
+          echo "Worker deployment completed."
 
-          path = Path('wrangler.toml')
-          text = path.read_text()
-          text = text.replace('replace-with-your-kv-namespace-id', os.environ['FORWARDED_KV_NAMESPACE_ID'])
-          optional_vars = [
-              'SMS_INTERCEPT_PRESETS',
-              'SMS_INTERCEPT_RULES',
-              'TELECOM_SMS_SENDER',
-              'TELECOM_SUCCESS_SMS_SENDER',
-              'TELECOM_CONFIRM_PRODUCT_KEYWORD',
-              'TELECOM_CONFIRM_PLAN_ID',
-              'SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS',
-              'TELEGRAM_RETRY_ATTEMPTS',
-              'TELEGRAM_RETRY_DELAY_MS',
-              'TELEGRAM_TIMEOUT_MS',
-              'PUSHPLUS_RECOVERY_ENABLED',
-              'PUSHPLUS_RECOVERY_MODE',
-              'PUSHPLUS_RECOVERY_NOT_BEFORE',
-              'PUSHPLUS_RECOVERY_LOOKBACK_HOURS',
-              'PUSHPLUS_RECOVERY_MIN_AGE_MINUTES',
-              'PUSHPLUS_RECOVERY_PAGE_SIZE',
-              'PUSHPLUS_RECOVERY_MAX_PAGES',
-              'PUSHPLUS_RECOVERY_MAX_MESSAGES',
-              'PUSHPLUS_RECOVERY_TITLE_KEYWORD',
-              'PUSHPLUS_RECOVERY_ALERT_ENABLED',
-              'PUSHPLUS_CLEANUP_ENABLED',
-              'PUSHPLUS_CLEANUP_RETENTION_DAYS',
-              'PUSHPLUS_CLEANUP_PAGE_SIZE',
-              'PUSHPLUS_CLEANUP_MAX_PAGES',
-              'PUSHPLUS_CLEANUP_MAX_DELETES',
-              'PUSHPLUS_CLEANUP_TITLE_KEYWORD',
-              'PUSHPLUS_CLEANUP_REQUIRE_FORWARDED',
-          ]
-          extra_vars = ''.join(
-              f'{name} = {json.dumps(os.environ[name], ensure_ascii=False)}\n'
-              for name in optional_vars
-              if os.environ.get(name)
-          )
-          if extra_vars:
-              text = text.replace('[vars]\n', f'[vars]\n{extra_vars}', 1)
-          path.write_text(text)
-          PY
-          printf '%s' "$CALLBACK_TOKEN" | npx wrangler secret put CALLBACK_TOKEN
-          if [ -n "${INBOX_TOKEN:-}" ]; then
-            printf '%s' "$INBOX_TOKEN" | npx wrangler secret put INBOX_TOKEN
-          fi
-          if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
-            printf '%s' "$TELEGRAM_BOT_TOKEN" | npx wrangler secret put TELEGRAM_BOT_TOKEN
-          fi
-          if [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
-            printf '%s' "$TELEGRAM_CHAT_ID" | npx wrangler secret put TELEGRAM_CHAT_ID
-          fi
-          if [ -n "${STATE_SECRET:-}" ]; then
-            printf '%s' "$STATE_SECRET" | npx wrangler secret put STATE_SECRET
-          fi
-          if [ -n "${PUSHPLUS_TOKEN:-}" ]; then
-            printf '%s' "$PUSHPLUS_TOKEN" | npx wrangler secret put PUSHPLUS_TOKEN
-          fi
-          if [ -n "${PUSHPLUS_SECRET_KEY:-}" ]; then
-            printf '%s' "$PUSHPLUS_SECRET_KEY" | npx wrangler secret put PUSHPLUS_SECRET_KEY
-          fi
-          if [ -n "${SMSFORWARDER_WEBHOOK_SECRET:-}" ]; then
-            printf '%s' "$SMSFORWARDER_WEBHOOK_SECRET" | npx wrangler secret put SMSFORWARDER_WEBHOOK_SECRET
-          fi
-          if [ -n "${HARDWARE_WEBHOOK_TOKEN:-}" ]; then
-            printf '%s' "$HARDWARE_WEBHOOK_TOKEN" | npx wrangler secret put HARDWARE_WEBHOOK_TOKEN
-          fi
-          npx wrangler deploy
-
-          if [ -n "${INBOX_TOKEN:-}" ]; then
-            lease_id="deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-            lease_url="https://pushplus-sms-to-telegram.pigbibi.workers.dev/intercepts/leases/telecom-claim-silent/${lease_id}"
-            release_lease() {
-              curl -fsS --connect-timeout 8 --max-time 20 \
-                -X DELETE \
-                -H "Authorization: Bearer $INBOX_TOKEN" \
-                "$lease_url" >/dev/null || true
-            }
-            trap release_lease EXIT
-            curl -fsS --connect-timeout 8 --max-time 20 \
-              --retry 8 --retry-delay 2 --retry-all-errors \
-              -X PUT \
-              -H "Authorization: Bearer $INBOX_TOKEN" \
-              -H 'Content-Type: application/json' \
-              --data '{"ttlSeconds":60}' \
-              "$lease_url" >/dev/null
-            release_lease
-            trap - EXIT
-            echo "Intercept lease smoke test passed."
-          fi
-
-      - name: Deploy Pages relay
+      - name: Verify live Worker and HTTP responses
+        if: ${{ !inputs.dry_run }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
         run: |
           set -euo pipefail
-          npx wrangler pages project create pushplus-sms-to-telegram --production-branch main --compatibility-date 2026-05-31 || true
-          cd pages-relay
-          printf '%s' "$RELAY_TOKEN" | npx wrangler pages secret put RELAY_TOKEN --project-name pushplus-sms-to-telegram
-          npx wrangler pages deploy dist --project-name pushplus-sms-to-telegram --branch main --commit-dirty=true
-
-      - name: Configure PushPlus webhook
-        run: |
-          set -euo pipefail
-          if [ -n "${PUSHPLUS_WEBHOOK_BASE_URL:-}" ]; then
-            case "$PUSHPLUS_WEBHOOK_BASE_URL" in
-              https://*) ;;
-              *) echo "PUSHPLUS_WEBHOOK_BASE_URL must use HTTPS" >&2; exit 1 ;;
-            esac
-            export PUSHPLUS_WEBHOOK_URL="${PUSHPLUS_WEBHOOK_BASE_URL%/}/${RELAY_TOKEN}"
+          deployments="$RUNNER_TEMP/pushplus-worker-deployments.json"
+          version="$RUNNER_TEMP/pushplus-worker-version.json"
+          log="$RUNNER_TEMP/pushplus-worker-readback.log"
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deployments list --config wrangler.local.jsonc --json >"$deployments" 2>"$log"; then
+            echo "Worker deployment readback failed; protected output was suppressed." >&2
+            exit 1
           fi
-          npm run configure:pushplus
+          latest_version_id="$(node - "$deployments" <<'JS'
+          const fs = require('node:fs');
+          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const list = Array.isArray(data) ? data : (data.items ?? data.deployments ?? []);
+          const latest = list.reduce((a, b) => !a || String(b.created_on) > String(a.created_on) ? b : a, null);
+          const id = latest?.versions?.[0]?.version_id;
+          if (!id) throw new Error('Deployment readback returned no version');
+          process.stdout.write(id);
+          JS
+          )"
+          echo "::add-mask::$latest_version_id"
+          if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" versions view "$latest_version_id" --config wrangler.local.jsonc --json >"$version" 2>"$log"; then
+            echo "Worker version readback failed; protected output was suppressed." >&2
+            exit 1
+          fi
+          node - "$version" <<'JS'
+          const fs = require('node:fs');
+          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const bindings = data.resources?.bindings ?? data.bindings ?? [];
+          const names = new Set(bindings.map((item) => item.name ?? item.binding));
+          for (const required of ['FORWARDED_KV', 'INTERCEPT_LEASES', 'CALLBACK_TOKEN']) {
+            if (!names.has(required)) throw new Error('Live Worker is missing a required binding');
+          }
+          console.log('Live Worker bindings verified.');
+          JS
+          curl_log="$RUNNER_TEMP/pushplus-worker-http.log"
+          check_status() {
+            local path="$1"
+            local expected="$2"
+            local code
+            if ! code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "${CLOUDFLARE_WORKER_ORIGIN}${path}" 2>"$curl_log")"; then
+              echo "Worker HTTP verification failed; endpoint details were suppressed." >&2
+              exit 1
+            fi
+            if [[ "$code" != "$expected" ]]; then
+              echo "Worker HTTP verification returned an unexpected status." >&2
+              exit 1
+            fi
+          }
+          check_status '/health' '200'
+          check_status '/__deploy_probe_nonexistent__' '404'
+          echo "Worker HTTP verification passed."
+
+      - name: Clean up generated Worker configuration
+        if: ${{ always() }}
+        run: rm -f wrangler.local.jsonc

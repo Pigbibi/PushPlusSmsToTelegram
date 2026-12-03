@@ -22,41 +22,39 @@ not contain a real one-time code.
 
 ## GitHub Actions deployment
 
-`.github/workflows/deploy.yml` is manual-only. It runs tests and lint, deploys
-the Worker and Pages relay, and runs the PushPlus webhook helper. Its Pages
-project name and webhook URL target the maintainer deployment. A fork must
-replace those values with its own Cloudflare Pages project and endpoint before
-running the workflow.
+GitHub deployment is split by permission and side effect:
 
-Required repository secrets depend on enabled features:
+- `deploy.yml` builds, tests, dry-runs, and optionally publishes the Worker.
+  It never changes Worker runtime secrets.
+- `cloudflare-pages-deploy.yml` validates and optionally publishes the Pages
+  relay. It never creates a project or changes Pages runtime configuration.
+- `configure-worker-runtime.yml` explicitly updates Worker secrets.
+- `configure-pages-runtime.yml` explicitly updates `RELAY_TOKEN` and the
+  protected Worker origin in Pages.
+- `configure-pushplus-webhook.yml` explicitly changes the PushPlus webhook.
 
-- `CLOUDFLARE_API_TOKEN`
-- `FORWARDED_KV_NAMESPACE_ID`
-- `CALLBACK_TOKEN`
-- `RELAY_TOKEN`
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_CHAT_ID`
-- `STATE_SECRET`
-- `PUSHPLUS_TOKEN`
-- `PUSHPLUS_SECRET_KEY`
-- `INBOX_TOKEN` when the protected inbox is used
+Use separate `worker-production` and `pages-production` GitHub Environments.
+Each keeps the standard `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`
+secret names, but the Worker token is limited to Workers Scripts Edit and the
+Pages token is limited to Pages Edit. Do not reuse either token across accounts
+or repositories.
 
-Use a Cloudflare API token restricted to the required account and Workers,
-Pages, and KV resources.
+`worker-production` also requires `CLOUDFLARE_WRANGLER_CONFIG` containing the
+complete deployment configuration and a protected `CLOUDFLARE_WORKER_URL`
+variable. Keep Worker secrets out of the configuration's `vars` map.
 
-The deployment workflow sets `RELAY_TOKEN` but does not create a fork-specific
-`WORKER_ORIGIN`. Before routing traffic through a fork's Pages relay, set
-`WORKER_ORIGIN` to that fork's Worker origin in the Cloudflare Pages project.
-The value persists across later deployments.
+`pages-production` requires protected `CLOUDFLARE_PAGES_PROJECT`,
+`CLOUDFLARE_PAGES_URL`, `CLOUDFLARE_WORKER_URL`, and
+`PUSHPLUS_WEBHOOK_BASE_URL` variables. Application credentials remain GitHub
+Secrets. The Pages relay fails closed until `WORKER_ORIGIN` has been applied by
+the runtime configuration workflow.
 
-Optional repository variables mirror the intercept, recovery, and cleanup
-settings in [Configuration](configuration.md).
+Both deployment workflows default to dry-run. A production run performs a
+Cloudflare readback and HTTP verification before it succeeds.
 
-Set `PUSHPLUS_WEBHOOK_BASE_URL` to an HTTPS relay base path when PushPlus cannot
-reliably reach the generated `pages.dev` endpoint. The deployment appends the
-secret `RELAY_TOKEN` at runtime, so the repository variable must not contain a
-token, query string, or message data. If the variable is unset, deployment
-keeps the bundled Pages relay as the default.
+Set `PUSHPLUS_WEBHOOK_BASE_URL` to an HTTPS relay base path. The webhook
+configuration workflow appends the secret `RELAY_TOKEN` at runtime, so the
+variable must not contain a token, query string, or message data.
 
 The scheduled `delivery-monitor.yml` workflow runs an hourly quiet probe. It
 checks the Worker health endpoint, sends a filtered request through the VPS

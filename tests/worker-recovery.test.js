@@ -407,9 +407,10 @@ test('deployment exposes recovery without a maintainer-specific endpoint', () =>
   ];
 
   for (const setting of settings) {
-    assert.match(workflow, new RegExp(setting));
     assert.match(wrangler, new RegExp(setting));
   }
+  assert.match(workflow, /CLOUDFLARE_WRANGLER_CONFIG/);
+  assert.match(workflow, /CLOUDFLARE_WORKER_URL/);
   assert.match(wrangler, /"3,13,23,33,43,53 \* \* \* \*"/);
   assert.match(wrangler, /"17 3 \* \* \*"/);
   assert.doesNotMatch(workflow, /sslip\.io|43\.156\.238\.238/);
