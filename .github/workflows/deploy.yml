@@ -35,7 +35,7 @@ jobs:
           cache: npm
 
       - name: Install pinned wrangler without deployment credentials
-        run: npm install --prefix "$RUNNER_TEMP/cloudflare-tools" --no-audit --no-fund wrangler@4.152.0
+        run: npm install --prefix "$RUNNER_TEMP/cloudflare-tools" --no-audit --no-fund wrangler@4.164.0
 
       - name: Install dependencies
         run: npm ci
@@ -123,7 +123,21 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/pushplus-worker-deploy.log"
           if ! "$RUNNER_TEMP/cloudflare-tools/node_modules/.bin/wrangler" deploy --config wrangler.local.jsonc >"$log" 2>&1; then
-            echo "Worker deployment failed; protected output was suppressed." >&2
+            echo "Worker deployment failed; printing fixed-schema error diagnostics:" >&2
+            node - "$log" <<'JS' >&2
+          const fs = require('node:fs');
+          const raw = fs.readFileSync(process.argv[2], 'utf8');
+          const cfCodes = [...new Set([...raw.matchAll(/\[code:\s*(\d+)\]/gi)].map((m) => m[1]))];
+          const httpCodes = [...new Set([...raw.matchAll(/\b(?:HTTP|status)\s*[:=]?\s*([45]\d{2})\b/gi)].map((m) => m[1]))];
+          const categories = [];
+          if (/auth|token|unauthorized|forbidden|permission/i.test(raw)) categories.push('auth_or_permission');
+          if (/custom[_\s-]?domain|zone|dns/i.test(raw)) categories.push('zone_or_custom_domain');
+          if (/migration|durable[_\s-]?object|sqlite/i.test(raw)) categories.push('durable_object_migration');
+          if (/keep[_\s-]?vars|remote.*vars|differ|non-interactive|confirm/i.test(raw)) categories.push('config_drift_or_prompt');
+          if (/compatibility[_\s-]?date/i.test(raw)) categories.push('compatibility_date');
+          if (/route/i.test(raw)) categories.push('worker_routes');
+          console.error(JSON.stringify({ cf_error_codes: cfCodes, http_status_codes: httpCodes, diagnostic_categories: categories }));
+          JS
             exit 1
           fi
           echo "Worker deployment completed."
