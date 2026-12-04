@@ -1,0 +1,47 @@
+name: Deploy Pages relay on merge
+
+# Merging to main deploys: a dry run of cloudflare-pages-deploy.yml first, then production.
+# It dispatches the existing manual workflow, so its checks still apply.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/deploy-pages-on-merge.yml"
+      - "pages-relay/**"
+
+permissions: {}
+
+concurrency:
+  group: pushplus-pages-deploy-on-merge
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Dry run, then deploy to production
+        run: |
+          set -euo pipefail
+          run_and_wait() {
+            local dry="$1" since id=""
+            since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            gh workflow run cloudflare-pages-deploy.yml --ref main -f dry_run="$dry"
+            for _ in $(seq 1 30); do
+              id="$(gh run list --workflow cloudflare-pages-deploy.yml --event workflow_dispatch --branch main \
+                --created ">=$since" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+              [ -n "$id" ] && break
+              sleep 10
+            done
+            if [ -z "$id" ]; then echo "::error::dispatched run (dry_run=$dry) not found"; exit 1; fi
+            echo "run (dry_run=$dry): $id"
+            gh run watch "$id" --exit-status --interval 30
+          }
+          run_and_wait true
+          run_and_wait false
