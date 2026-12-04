@@ -468,6 +468,16 @@ async function forwardPushPlusMessage(env, message) {
       await storeInboxMessage(env, { ...message, text });
     }
     if (interceptShouldSilence(interceptRule)) {
+      const response = await interceptLeaseCoordinator(env, 'sms-delivery').fetch(new Request(
+        'https://intercept-leases.internal/suppress', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ keys }),
+        },
+      ));
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !['suppressed', 'duplicates'].includes(result.state)) {
+        throw new Error('Durable suppression not confirmed');
+      }
       await putDedupeKeys(keys, `intercept:${interceptRule.name || 'silence'}`, env);
       console.log(JSON.stringify({
         event: 'intercept_decision',
