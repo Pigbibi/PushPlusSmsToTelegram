@@ -74,13 +74,31 @@ function isLabeledLine(line, labels) {
   });
 }
 
+const PUSHPLUS_PAGE_TITLE_PATTERN = /\s-\s*pushplus(?:\(推送加\))?$/i;
+const PUSHPLUS_PAGE_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/;
+
+// PushPlus /shortMessage/ HTML pages prepend the page title suffix,
+// the message title, account name and timestamp before the SMS body.
+function stripPushPlusDetailHeader(lines) {
+  if (!lines.length || !PUSHPLUS_PAGE_TITLE_PATTERN.test(lines[0])) return lines;
+  const limit = Math.min(lines.length, 6);
+  for (let index = 1; index < limit; index += 1) {
+    if (PUSHPLUS_PAGE_TIMESTAMP_PATTERN.test(lines[index])) {
+      return lines.slice(index + 1);
+    }
+  }
+  return lines.slice(1);
+}
+
 // PushPlus detail pages and device payloads append metadata around the body.
 // The body is whatever precedes the first metadata block or the `#SMS` marker.
 function extractSmsContent(text) {
-  const lines = String(text || '')
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean);
+  const lines = stripPushPlusDetailHeader(
+    String(text || '')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean),
+  );
   const contentLines = [];
   for (const line of lines) {
     if (/^#SMS\b/i.test(line)) {

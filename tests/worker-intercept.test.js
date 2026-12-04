@@ -301,3 +301,134 @@ test('a held lease silences an SSO OTP even when the configured sender differs',
   assert.equal(telegramCalls, 0);
   assert.equal([...stored.values()].some(value => value === 'intercept:guangdong-sso-auth'), true);
 });
+
+test('silenced OTP stays durably suppressed across KV reset after lease release', async () => {
+  const { default: worker, InterceptLeaseCoordinator } = await loadWorker({ withCoordinator: false });
+  const originalFetch = globalThis.fetch;
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const originalNow = Date.now;
+  const stored = new Map();
+  let telegramCalls = 0;
+
+  Date.now = () => Date.UTC(2026, 5, 6, 12, 0, 0);
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+  globalThis.fetch = async url => {
+    const parsed = new URL(String(url));
+    if (parsed.pathname === '/api/common/openApi/getAccessKey') {
+      return Response.json({ code: 200, msg: 'ok', data: { accessKey: 'access-key' } });
+    }
+    if (parsed.pathname === '/api/open/message/list') {
+      return Response.json({
+        code: 200,
+        msg: 'ok',
+        data: {
+          pages: 1,
+          list: [
+            { shortCode: 'silenced-otp-1', title: '短信转发', updateTime: '2026-06-06 19:30:00' },
+          ],
+        },
+      });
+    }
+    if (parsed.pathname === '/shortMessage/silenced-otp-1') {
+      return new Response([
+        '<title>短信转发 - pushplus(推送加)</title>',
+        '<div>短信转发</div>',
+        '<div>example-user</div>',
+        '<div>2026-06-06 19:30:01</div>',
+        '<p>【政务短信平台】本次短信验证码为123456，有效期5分钟。省统一身份认证平台</p>',
+        '<p>发件号码: 10690000</p>',
+        '<p>发件时间: 2026/06/06 19:30:00</p>',
+        '<p>#SMS</p>',
+      ].join('\n'));
+    }
+    if (parsed.hostname === 'api.telegram.org') {
+      telegramCalls += 1;
+      return Response.json({ ok: true, result: { message_id: telegramCalls } });
+    }
+    throw new Error(`unexpected fetch ${parsed.pathname}`);
+  };
+
+  const env = {
+    CALLBACK_TOKEN: 'callback-token',
+    INBOX_TOKEN: 'inbox-token',
+    STATE_SECRET: 'state-secret',
+    TELEGRAM_BOT_TOKEN: 'telegram-token',
+    TELEGRAM_CHAT_ID: 'chat-id',
+    PUSHPLUS_TOKEN: 'token',
+    PUSHPLUS_SECRET_KEY: 'secret-key',
+    PUSHPLUS_RECOVERY_ENABLED: 'true',
+    PUSHPLUS_RECOVERY_MODE: 'unhandled',
+    PUSHPLUS_RECOVERY_NOT_BEFORE: '2026-06-06T10:00:00.000Z',
+    PUSHPLUS_RECOVERY_TITLE_KEYWORD: '短信转发',
+    MESSAGE_BODY_KEYWORD: '#SMS',
+    FORWARDED_KV: {
+      get: async key => stored.get(key) || null,
+      put: async (key, value) => stored.set(key, value),
+    },
+  };
+  const namespace = memoryDurableObjects(InterceptLeaseCoordinator, env);
+  env.INTERCEPT_LEASES = namespace;
+
+  try {
+    await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/guangdong-sso-auth/run-789',
+      {
+        method: 'PUT',
+        headers: { authorization: 'Bearer inbox-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ ttlSeconds: 600 }),
+      },
+    ), env, {});
+
+    const intercepted = await worker.fetch(new Request(
+      'https://worker.example.test/pushplus/webhook/callback-token',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          shortCode: 'silenced-otp-1',
+          title: '短信转发',
+          content: [
+            '【政务短信平台】本次短信验证码为123456，有效期5分钟。省统一身份认证平台',
+            '发件号码: 10690000',
+            '发件时间: 2026/06/06 19:30:00',
+            '#SMS',
+          ].join('\n'),
+        }),
+      },
+    ), env, {});
+    assert.equal(intercepted.status, 200);
+    assert.equal(telegramCalls, 0);
+
+    await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/guangdong-sso-auth/run-789',
+      {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer inbox-token' },
+      },
+    ), env, {});
+
+    // Simulate switching to an empty KV namespace and reconstructing the DO.
+    stored.clear();
+    namespace.rebuild('sms-delivery');
+
+    const pending = [];
+    await worker.scheduled({ cron: '3,13,23,33,43,53 * * * *' }, env, {
+      waitUntil: promise => pending.push(promise),
+    });
+    await Promise.all(pending);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCrypto) {
+      Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    } else {
+      delete globalThis.crypto;
+    }
+    Date.now = originalNow;
+  }
+
+  assert.equal(telegramCalls, 0);
+  const deliveryRecords = [...namespace.storageFor('sms-delivery').data.values()];
+  assert.equal(deliveryRecords.length > 0, true);
+  assert.equal(deliveryRecords.every(record => record.state === 'completed' && record.confirmedChunks === 0), true);
+  assert.equal(JSON.stringify(deliveryRecords).includes('123456'), false);
+});

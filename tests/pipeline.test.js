@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
 import {
   extractSmsContent,
   findInterceptRule,
@@ -8,6 +9,7 @@ import {
   interceptShouldStore,
   loadInterceptRules,
   messageMatchesRule,
+  messageSourceIds,
   parsePushPlusUpdateTime,
   parseSmsFields,
   buildTelegramText,
@@ -210,4 +212,39 @@ test('leased guangdong preset still requires SSO text evidence', async () => {
   const unrelated = { text: '【银行】您的验证码为 889900，请勿泄露。\n发件号码: 95588' };
   assert.equal(findInterceptRule(unrelated, leasedRules), null);
   assert.equal(findInterceptRule({ text: '今天天气不错' }, leasedRules), null);
+});
+
+test('strips PushPlus detail page chrome so content and cross-ingress fingerprint match', async () => {
+  const detailText = htmlToText([
+    '<title>短信转发 - pushplus(推送加)</title>',
+    '<div>短信转发</div>',
+    '<div>example-user</div>',
+    '<div>2026-06-06 08:59:59</div>',
+    '<p>【政务短信平台】本次短信验证码为123456，有效期5分钟。</p>',
+    '<p>发件号码: 10690000</p>',
+    '<p>发件时间: 2026/06/06 08:59:57</p>',
+    '<p>#SMS</p>',
+  ].join('\n'));
+  const directText = [
+    '【政务短信平台】本次短信验证码为123456，有效期5分钟。',
+    '发件号码: 10690000',
+    '发件时间: 2026/06/06 08:59:57',
+    '#SMS',
+  ].join('\n');
+
+  assert.equal(extractSmsContent(detailText), '【政务短信平台】本次短信验证码为123456，有效期5分钟。');
+
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+  try {
+    const detailIds = await messageSourceIds({ shortCode: 'pp-1', title: '短信转发' }, detailText);
+    const directIds = await messageSourceIds({ sourceId: 'direct-1', title: '短信转发' }, directText);
+    const detailFp = detailIds.find(id => id.startsWith('sms-fingerprint:'));
+    const directFp = directIds.find(id => id.startsWith('sms-fingerprint:'));
+    assert.ok(detailFp);
+    assert.equal(detailFp, directFp);
+  } finally {
+    if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    else delete globalThis.crypto;
+  }
 });

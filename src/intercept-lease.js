@@ -62,6 +62,11 @@ export function parseInterceptLeasePath(pathname) {
   return { preset, leaseId };
 }
 
+function validDedupeKeys(keys) {
+  return Array.isArray(keys) && keys.length > 0 && keys.length <= 4
+    && keys.every(key => DEDUPE_KEY_PATTERN.test(key));
+}
+
 export class InterceptLeaseCoordinator {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -69,10 +74,35 @@ export class InterceptLeaseCoordinator {
     this.deliveryTail = Promise.resolve();
   }
 
+  async suppress(request) {
+    const { keys } = await request.json();
+    if (!validDedupeKeys(keys)) {
+      return jsonResponse({ state: 'invalid' }, 400);
+    }
+    const storageKeys = [...new Set(keys)].map(key => `delivery:${key}`);
+    const now = Date.now();
+    const completed = {
+      state: 'completed',
+      confirmedChunks: 0,
+      totalChunks: 0,
+      expiresAt: now + FORWARDED_TTL_SECONDS * 1000,
+    };
+    const state = await this.ctx.storage.transaction(async txn => {
+      const records = await Promise.all(storageKeys.map(key => txn.get(key)));
+      const unresolved = records.find(record => record && record.state !== 'completed');
+      if (unresolved) return 'unknown';
+      const existing = records.find(record => record?.state === 'completed' && record.expiresAt > now);
+      const value = existing || completed;
+      for (const key of storageKeys) await txn.put(key, value);
+      return existing ? 'duplicates' : 'suppressed';
+    });
+    if (state === 'unknown') return jsonResponse({ state: 'unknown' }, 409);
+    return jsonResponse({ state });
+  }
+
   async deliver(request) {
     const { keys, chunks } = await request.json();
-    if (!Array.isArray(keys) || !keys.length || keys.length > 4
-      || !keys.every(key => DEDUPE_KEY_PATTERN.test(key))
+    if (!validDedupeKeys(keys)
       || !Array.isArray(chunks) || !chunks.length
       || !chunks.every(chunk => typeof chunk === 'string' && chunk.length <= 4096)) {
       return jsonResponse({ state: 'invalid' }, 400);
@@ -141,10 +171,11 @@ export class InterceptLeaseCoordinator {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (request.method === 'POST' && url.pathname === '/deliver') {
+    if (request.method === 'POST' && (url.pathname === '/deliver' || url.pathname === '/suppress')) {
       // In-process ordering is only an optimization; the durable claim above
       // is the safety boundary across restarts and overlapping aliases.
-      const result = this.deliveryTail.then(() => this.deliver(request))
+      const action = url.pathname === '/suppress' ? () => this.suppress(request) : () => this.deliver(request);
+      const result = this.deliveryTail.then(action)
         .catch(() => jsonResponse({ state: 'unavailable' }, 503));
       this.deliveryTail = result.then(() => {});
       return result;
