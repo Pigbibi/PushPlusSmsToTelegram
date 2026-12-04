@@ -41,7 +41,17 @@ jobs:
             done
             if [ -z "$id" ]; then echo "::error::dispatched run (dry_run=$dry) not found"; exit 1; fi
             echo "run (dry_run=$dry): $id"
-            gh run watch "$id" --exit-status --interval 30
+            # Poll instead of `gh run watch`: a transient API error must not abort the deploy.
+            for _ in $(seq 1 240); do
+              state="$(gh run view "$id" --json status,conclusion --jq '.status + " " + (.conclusion // "")' 2>/dev/null || true)"
+              case "$state" in
+                "completed success") return 0 ;;
+                completed*) echo "::error::run $id finished: $state"; return 1 ;;
+              esac
+              sleep 30
+            done
+            echo "::error::run $id did not finish in time"
+            return 1
           }
           run_and_wait true
           run_and_wait false
