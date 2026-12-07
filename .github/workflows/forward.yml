@@ -70,7 +70,7 @@ jobs:
         run: npm run forward
 
       - name: Scan state before storage
-        uses: CodeGovernanceLab/PrGovernance/pr-governance/actions/scan-before-publish@d66ce0ee37553014f999b1a6301f0d5fb771d7cb
+        uses: CodeGovernanceLab/PrGovernance/pr-governance/actions/scan-before-publish@8d49ddf57b3cb9d9d7cadb0b6d939ccbcfa9deeb
         with:
           path: .state
 
