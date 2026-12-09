@@ -532,6 +532,32 @@ test('worker intercepts WoMail and Court Online OTPs only while their leases are
       { method: 'DELETE', headers: { authorization: 'Bearer inbox-token' } },
     ), env, {});
     assert.equal(relCourt.status, 200);
+
+    // Acquire guangdong-sso-auth lease -> newly added gov petition OTP signature is silenced,
+    // and resumes normal forwarding once the lease is released.
+    const acqGov = await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/guangdong-sso-auth/run-gov-1',
+      {
+        method: 'PUT',
+        headers: { authorization: 'Bearer inbox-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ ttlSeconds: 300 }),
+      },
+    ), env, {});
+    assert.equal(acqGov.status, 200);
+
+    const duringGov = await postSms('gov-during', '【政务短信平台】本次短信验证码为889900，有效期5分钟\n发件号码: 10680001');
+    assert.equal(duringGov.status, 200);
+    assert.equal(telegramCalls, 3);
+
+    const relGov = await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/guangdong-sso-auth/run-gov-1',
+      { method: 'DELETE', headers: { authorization: 'Bearer inbox-token' } },
+    ), env, {});
+    assert.equal(relGov.status, 200);
+
+    const afterGov = await postSms('gov-after', '【广东信访】您的验证码为889901，5分钟内有效\n发件号码: 10680001');
+    assert.equal(afterGov.status, 200);
+    assert.equal(telegramCalls, 4);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalCrypto) {
@@ -543,4 +569,5 @@ test('worker intercepts WoMail and Court Online OTPs only while their leases are
 
   assert.equal([...stored.values()].includes('intercept:womail-login'), true);
   assert.equal([...stored.values()].includes('intercept:court-online-login'), true);
+  assert.equal([...stored.values()].includes('intercept:guangdong-sso-auth'), true);
 });
