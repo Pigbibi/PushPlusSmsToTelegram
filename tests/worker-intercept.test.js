@@ -491,6 +491,16 @@ test('worker intercepts WoMail and Court Online OTPs only while their leases are
     assert.equal(duringWo.status, 200);
     assert.equal(telegramCalls, 1);
 
+    // Carrier-signed Unicom Online WoMail login OTP is also intercepted during the active lease,
+    // while unrelated SMS still forwards normally to Telegram.
+    const duringWoOnline = await postSms('wo-online-during', '【联通在线】验证码： 654329，有效期5分钟\n发件号码: 10680000');
+    assert.equal(duringWoOnline.status, 200);
+    assert.equal(telegramCalls, 1);
+
+    const unrelatedDuringLease = await postSms('other-during', '【某银行】您的尾号0000账户收入100元\n发件号码: 95500');
+    assert.equal(unrelatedDuringLease.status, 200);
+    assert.equal(telegramCalls, 2);
+
     // Release womail-login lease -> next WoMail OTP forwards normally again.
     const relWo = await worker.fetch(new Request(
       'https://worker.example.test/intercepts/leases/womail-login/run-wo-1',
@@ -498,9 +508,9 @@ test('worker intercepts WoMail and Court Online OTPs only while their leases are
     ), env, {});
     assert.equal(relWo.status, 200);
 
-    const afterWo = await postSms('wo-after', '【沃邮箱】登录验证码为654323\n发件号码: 10010');
+    const afterWo = await postSms('wo-after', '【联通在线】验证码： 654323，有效期5分钟\n发件号码: 10680000');
     assert.equal(afterWo.status, 200);
-    assert.equal(telegramCalls, 2);
+    assert.equal(telegramCalls, 3);
 
     // Acquire court-online-login lease -> Court Online OTP is silenced and stored.
     const acqCourt = await worker.fetch(new Request(
@@ -515,7 +525,7 @@ test('worker intercepts WoMail and Court Online OTPs only while their leases are
 
     const duringCourt = await postSms('court-during', '【人民法院在线服务】您的短信验证码为778899\n发件号码: 10690001');
     assert.equal(duringCourt.status, 200);
-    assert.equal(telegramCalls, 2);
+    assert.equal(telegramCalls, 3);
 
     const relCourt = await worker.fetch(new Request(
       'https://worker.example.test/intercepts/leases/court-online-login/run-court-1',
