@@ -256,11 +256,37 @@ function guangdongSsoPresetRules(env, { leased = false } = {}) {
   return [rule];
 }
 
+function womailLoginPresetRules(env, { leased = false } = {}) {
+  const rule = {
+    name: 'womail-login',
+    action: 'silence-store',
+    textIncludesAll: ['验证码'],
+    textIncludesAny: ['沃邮箱', 'wo.cn', '沃邮', '中国联通'],
+  };
+  if (env.WOMAIL_SMS_SENDER && !leased) rule.senderIncludes = env.WOMAIL_SMS_SENDER;
+  if (env.WOMAIL_SMS_KEYWORD) rule.textIncludesAny = [env.WOMAIL_SMS_KEYWORD];
+  return [rule];
+}
+
+function courtOnlineLoginPresetRules(env, { leased = false } = {}) {
+  const rule = {
+    name: 'court-online-login',
+    action: 'silence-store',
+    textIncludesAll: ['验证码'],
+    textIncludesAny: ['人民法院', '最高法', '在线服务', '微法院', '诉讼服务'],
+  };
+  if (env.COURT_ONLINE_SMS_SENDER && !leased) rule.senderIncludes = env.COURT_ONLINE_SMS_SENDER;
+  if (env.COURT_ONLINE_SMS_KEYWORD) rule.textIncludesAny = [env.COURT_ONLINE_SMS_KEYWORD];
+  return [rule];
+}
+
 // One registry holds a preset's rules and whether a workflow may hold it
 // active, so the lease endpoints cannot accept a preset that has no rules.
 const PRESETS = {
   'telecom-claim-silent': { leaseable: true, build: telecomClaimPresetRules },
   'guangdong-sso-auth': { leaseable: true, build: guangdongSsoPresetRules },
+  'womail-login': { leaseable: true, build: womailLoginPresetRules },
+  'court-online-login': { leaseable: true, build: courtOnlineLoginPresetRules },
 };
 
 export const WORKFLOW_LEASED_PRESETS = new Set(
