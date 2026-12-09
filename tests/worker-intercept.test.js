@@ -491,7 +491,7 @@ test('worker intercepts WoMail and Court Online OTPs only while their leases are
     assert.equal(duringWo.status, 200);
     assert.equal(telegramCalls, 1);
 
-    // Carrier-signed 【联通在线】 WoMail login OTP is also intercepted during the active lease,
+    // Carrier-signed Unicom Online WoMail login OTP is also intercepted during the active lease,
     // while unrelated SMS still forwards normally to Telegram.
     const duringWoOnline = await postSms('wo-online-during', '【联通在线】验证码： 654329，有效期5分钟\n发件号码: 10680000');
     assert.equal(duringWoOnline.status, 200);
