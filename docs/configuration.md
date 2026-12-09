@@ -154,9 +154,9 @@ Actions:
 `SMS_INTERCEPT_PRESETS=telecom-claim-silent` stores and silences recognized
 Beijing Telecom verification and success messages. It is disabled by default.
 
-`guangdong-sso-auth` is also available as a built-in preset for Guangdong SSO
-verification messages. Static presets remain active until the next deployment
-removes them, so workflow automation should use a lease instead.
+`guangdong-sso-auth`, `womail-login`, and `court-online-login` are also available
+as built-in presets for verification messages. Static presets remain active until
+the next deployment removes them, so workflow automation should use a lease instead.
 
 ## Workflow-scoped intercept leases
 
@@ -179,7 +179,8 @@ DELETE /intercepts/leases/<preset>/<lease-id>
 Authorization: Bearer <INBOX_TOKEN>
 ```
 
-Supported presets are `telecom-claim-silent` and `guangdong-sso-auth`. Lease
+Supported presets are `telecom-claim-silent`, `guangdong-sso-auth`,
+`womail-login`, and `court-online-login`. Lease
 IDs may contain letters, numbers, dots, underscores, and hyphens. Each lease is
 stored independently in a strongly consistent Durable Object, so activation is
 visible before the acquire request returns.

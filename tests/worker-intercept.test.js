@@ -432,3 +432,105 @@ test('silenced OTP stays durably suppressed across KV reset after lease release'
   assert.equal(deliveryRecords.every(record => record.state === 'completed' && record.confirmedChunks === 0), true);
   assert.equal(JSON.stringify(deliveryRecords).includes('123456'), false);
 });
+
+test('worker intercepts WoMail and Court Online OTPs only while their leases are active', async () => {
+  const { default: worker, InterceptLeaseCoordinator } = await loadWorker();
+  const originalFetch = globalThis.fetch;
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const stored = new Map();
+  let telegramCalls = 0;
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+  globalThis.fetch = async url => {
+    assert.equal(new URL(String(url)).hostname, 'api.telegram.org');
+    telegramCalls += 1;
+    return Response.json({ ok: true, result: { message_id: telegramCalls } });
+  };
+
+  const kv = {
+    get: async key => stored.get(key) || null,
+    put: async (key, value) => stored.set(key, value),
+  };
+  const env = {
+    CALLBACK_TOKEN: 'callback-token',
+    INBOX_TOKEN: 'inbox-token',
+    STATE_SECRET: 'state-secret',
+    TELEGRAM_BOT_TOKEN: 'telegram-token',
+    TELEGRAM_CHAT_ID: 'chat-id',
+    FORWARDED_KV: kv,
+  };
+  const namespace = memoryDurableObjects(InterceptLeaseCoordinator, env);
+  env.INTERCEPT_LEASES = namespace;
+
+  const postSms = (shortCode, content) => worker.fetch(new Request(
+    'https://worker.example.test/pushplus/webhook/callback-token',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ shortCode, title: '短信转发', content }),
+    },
+  ), env, {});
+
+  try {
+    // Without lease, WoMail OTP forwards to Telegram normally.
+    const before = await postSms('wo-before', '【沃邮箱】登录验证码为654321\n发件号码: 10010');
+    assert.equal(before.status, 200);
+    assert.equal(telegramCalls, 1);
+
+    // Acquire womail-login lease -> OTP is silenced and stored in protected inbox.
+    const acqWo = await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/womail-login/run-wo-1',
+      {
+        method: 'PUT',
+        headers: { authorization: 'Bearer inbox-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ ttlSeconds: 300 }),
+      },
+    ), env, {});
+    assert.equal(acqWo.status, 200);
+
+    const duringWo = await postSms('wo-during', '【沃邮箱】登录验证码为654322\n发件号码: 10010');
+    assert.equal(duringWo.status, 200);
+    assert.equal(telegramCalls, 1);
+
+    // Release womail-login lease -> next WoMail OTP forwards normally again.
+    const relWo = await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/womail-login/run-wo-1',
+      { method: 'DELETE', headers: { authorization: 'Bearer inbox-token' } },
+    ), env, {});
+    assert.equal(relWo.status, 200);
+
+    const afterWo = await postSms('wo-after', '【沃邮箱】登录验证码为654323\n发件号码: 10010');
+    assert.equal(afterWo.status, 200);
+    assert.equal(telegramCalls, 2);
+
+    // Acquire court-online-login lease -> Court Online OTP is silenced and stored.
+    const acqCourt = await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/court-online-login/run-court-1',
+      {
+        method: 'PUT',
+        headers: { authorization: 'Bearer inbox-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ ttlSeconds: 300 }),
+      },
+    ), env, {});
+    assert.equal(acqCourt.status, 200);
+
+    const duringCourt = await postSms('court-during', '【人民法院在线服务】您的短信验证码为778899\n发件号码: 10690001');
+    assert.equal(duringCourt.status, 200);
+    assert.equal(telegramCalls, 2);
+
+    const relCourt = await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/court-online-login/run-court-1',
+      { method: 'DELETE', headers: { authorization: 'Bearer inbox-token' } },
+    ), env, {});
+    assert.equal(relCourt.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCrypto) {
+      Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    } else {
+      delete globalThis.crypto;
+    }
+  }
+
+  assert.equal([...stored.values()].includes('intercept:womail-login'), true);
+  assert.equal([...stored.values()].includes('intercept:court-online-login'), true);
+});
