@@ -185,16 +185,19 @@ export function adaptPushPlusWebhookPayload(payload) {
   const title = payload.title || payload.messageTitle || pickField(content, ['标题', 'title']) || '短信转发';
   const urlValue = payload.url || payload.messageUrl || pickField(content, ['链接', 'url']) || '';
   const text = htmlToText(content);
-  const fields = parseSmsFields(text);
   const shortCode = payload.shortCode || shortCodeFromUrl(urlValue);
-  return {
+  const result = {
     sourceId: shortCode || urlValue,
     shortCode,
     title,
-    sender: fields.sender,
-    sentAt: fields.sentAt,
-    body: extractSmsContent(text),
     text,
     url: urlValue,
   };
+  if (text) {
+    const fields = parseSmsFields(text);
+    result.sender = fields.sender;
+    result.sentAt = fields.sentAt;
+    result.body = extractSmsContent(text);
+  }
+  return result;
 }

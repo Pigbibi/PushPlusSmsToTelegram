@@ -354,7 +354,8 @@ export async function messageSourceIds(message, text) {
   if (explicitSourceId) sourceIds.add(String(explicitSourceId));
   if (message.shortCode) sourceIds.add(String(message.shortCode));
   if (!sourceIds.size && text) {
-    sourceIds.add(`content:${await sha256Hex(`${message.title || ''}\n${text}`)}`);
+    const fallbackParts = [message.title || '', message.sender || '', message.sentAt || '', text];
+    sourceIds.add(`content:${await sha256Hex(fallbackParts.join('\n'))}`);
   }
 
   // The same SMS reaches the Worker through more than one ingress with
