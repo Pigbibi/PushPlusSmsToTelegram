@@ -142,7 +142,9 @@ Supported match fields:
 - `sender`, `senderIncludes`
 - `titleIncludes`, `titleIncludesAll`, `titleIncludesAny`
 - `textIncludes`, `textIncludesAll`, `textIncludesAny`
+- `textExcludes`, `textExcludesAny`
 - `bodyIncludes`, `bodyIncludesAll`, `bodyIncludesAny`
+- `bodyExcludes`, `bodyExcludesAny`
 
 Actions:
 
@@ -157,6 +159,11 @@ Beijing Telecom verification and success messages. It is disabled by default.
 `guangdong-sso-auth`, `womail-login`, and `court-online-login` are also available
 as built-in presets for verification messages. Static presets remain active until
 the next deployment removes them, so workflow automation should use a lease instead.
+
+`hotline-12345-routine-silent` is a static-only (`leaseable: false`) preset that
+silences routine Guangdong/Guangzhou 12345 acceptance, receipt, and reply-ready
+template notices without storing them, while excluding OTP and rejection/amendment
+keywords (`验证码`, `不予受理`, `退回`, `补正`). It is disabled by default.
 
 ## Workflow-scoped intercept leases
 

@@ -165,6 +165,9 @@ function messageMatchesRule(message, rule) {
   const textIncludesAny = collectValues(rule, ['textIncludesAny', 'bodyIncludesAny']);
   if (textIncludesAny.length && !includesAny(text, textIncludesAny)) return false;
 
+  const textExcludesAny = collectValues(rule, ['textExcludes', 'textExcludesAny', 'bodyExcludes', 'bodyExcludesAny']);
+  if (textExcludesAny.length && includesAny(text, textExcludesAny)) return false;
+
   return true;
 }
 
@@ -244,6 +247,30 @@ function courtOnlineLoginPresetRules(env, { leased = false } = {}) {
   return [rule];
 }
 
+function hotline12345RoutinePresetRules() {
+  const textExcludesAny = ['验证码', '不予受理', '退回', '补正'];
+  return [
+    {
+      name: 'hotline-12345-gd-accepted',
+      action: 'silence',
+      textIncludesAll: ['【广东省12345热线平台】', '您的诉求已受理', '受理编号'],
+      textExcludesAny,
+    },
+    {
+      name: 'hotline-12345-gz-received',
+      action: 'silence',
+      textIncludesAll: ['【广州政务】', '您的事项', '已收到', '广州12345个人中心'],
+      textExcludesAny,
+    },
+    {
+      name: 'hotline-12345-gd-replied',
+      action: 'silence',
+      textIncludesAll: ['【广东省12345热线平台】', '已有回复', '工单编号', '7天内进行评价'],
+      textExcludesAny,
+    },
+  ];
+}
+
 // One registry holds a preset's rules and whether a workflow may hold it
 // active, so the lease endpoints cannot accept a preset that has no rules.
 const PRESETS = {
@@ -251,6 +278,7 @@ const PRESETS = {
   'guangdong-sso-auth': { leaseable: true, build: guangdongSsoPresetRules },
   'womail-login': { leaseable: true, build: womailLoginPresetRules },
   'court-online-login': { leaseable: true, build: courtOnlineLoginPresetRules },
+  'hotline-12345-routine-silent': { leaseable: false, build: hotline12345RoutinePresetRules },
 };
 
 export const WORKFLOW_LEASED_PRESETS = new Set(
