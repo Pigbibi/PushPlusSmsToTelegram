@@ -212,7 +212,7 @@ function guangdongSsoPresetRules(env, { leased = false } = {}) {
     name: 'guangdong-sso-auth',
     action: 'silence-store',
     textIncludesAll: ['验证码'],
-    textIncludesAny: ['统一身份认证', '广东政务服务', '粤省事', '政务服务网', '深圳社保局', '政务短信平台', '广东信访', '网上信访'],
+    textIncludesAny: ['统一身份认证', '广东政务服务', '粤省事', '政务服务网', '深圳社保局', '政务短信平台'],
   };
   // A workflow lease is the operator's explicit "an SSO OTP is expected right
   // now" consent, so the leased window must not depend on the gateway's sender
@@ -220,30 +220,6 @@ function guangdongSsoPresetRules(env, { leased = false } = {}) {
   // Text evidence above stays mandatory either way.
   if (env.GUANGDONG_SMS_SENDER && !leased) rule.senderIncludes = env.GUANGDONG_SMS_SENDER;
   if (env.GUANGDONG_SMS_KEYWORD) rule.textIncludesAny = [env.GUANGDONG_SMS_KEYWORD];
-  return [rule];
-}
-
-function womailLoginPresetRules(env, { leased = false } = {}) {
-  const rule = {
-    name: 'womail-login',
-    action: 'silence-store',
-    textIncludesAll: ['验证码'],
-    textIncludesAny: ['沃邮箱', 'wo.cn', '沃邮', '中国联通', '联通在线'],
-  };
-  if (env.WOMAIL_SMS_SENDER && !leased) rule.senderIncludes = env.WOMAIL_SMS_SENDER;
-  if (env.WOMAIL_SMS_KEYWORD) rule.textIncludesAny = [env.WOMAIL_SMS_KEYWORD];
-  return [rule];
-}
-
-function courtOnlineLoginPresetRules(env, { leased = false } = {}) {
-  const rule = {
-    name: 'court-online-login',
-    action: 'silence-store',
-    textIncludesAll: ['验证码'],
-    textIncludesAny: ['人民法院', '最高法', '在线服务', '微法院', '诉讼服务'],
-  };
-  if (env.COURT_ONLINE_SMS_SENDER && !leased) rule.senderIncludes = env.COURT_ONLINE_SMS_SENDER;
-  if (env.COURT_ONLINE_SMS_KEYWORD) rule.textIncludesAny = [env.COURT_ONLINE_SMS_KEYWORD];
   return [rule];
 }
 
@@ -282,8 +258,6 @@ function hotline12345RoutinePresetRules() {
 const PRESETS = {
   'telecom-claim-silent': { leaseable: true, build: telecomClaimPresetRules },
   'guangdong-sso-auth': { leaseable: true, build: guangdongSsoPresetRules },
-  'womail-login': { leaseable: true, build: womailLoginPresetRules },
-  'court-online-login': { leaseable: true, build: courtOnlineLoginPresetRules },
   'hotline-12345-routine-silent': { leaseable: false, build: hotline12345RoutinePresetRules },
 };
 
