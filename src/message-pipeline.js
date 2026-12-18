@@ -110,11 +110,21 @@ export async function storeInboxMessage(env, message) {
 async function enrichMessageStage(ctx) {
   const { env, message, fetchPushPlusDetail } = ctx;
   let text = message.text || '';
+  let enriched = false;
   if (!text && message.shortCode) {
     text = await fetchPushPlusDetail(env, message.shortCode);
+    enriched = true;
   }
   if (!text) return { done: true, outcome: 'empty' };
-  ctx.message = { ...message, text };
+  if (enriched) {
+    const nextMessage = { ...message, text };
+    delete nextMessage.body;
+    delete nextMessage.sender;
+    delete nextMessage.sentAt;
+    ctx.message = nextMessage;
+  } else {
+    ctx.message = { ...message, text };
+  }
   return { done: false };
 }
 

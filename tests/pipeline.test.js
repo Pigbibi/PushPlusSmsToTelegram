@@ -14,6 +14,7 @@ import {
   parseSmsFields,
 } from '../src/pipeline.js';
 import { buildTelegramText, splitTelegramText } from '../src/telegram-formatter.js';
+import { adaptPushPlusWebhookPayload } from '../src/ingress.js';
 
 test('converts PushPlus html to text', () => {
   const text = htmlToText('<p>验证码&#65306;406560&nbsp;</p><script>ignore()</script><div>发件号码:10001</div>');
@@ -246,4 +247,34 @@ test('strips PushPlus detail page chrome so content and cross-ingress fingerprin
     if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
     else delete globalThis.crypto;
   }
+});
+
+test('identical SMS body with different sender or timestamp produces distinct dedupe ids', async () => {
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+  try {
+    const first = await messageSourceIds(
+      { title: '短信转发', sender: '10001', sentAt: '2026-12-18 10:00:00', body: '您的验证码是 123456' },
+      '您的验证码是 123456\n#SMS',
+    );
+    const second = await messageSourceIds(
+      { title: '短信转发', sender: '10001', sentAt: '2026-12-18 10:05:00', body: '您的验证码是 123456' },
+      '您的验证码是 123456\n#SMS',
+    );
+    assert.equal(first.length, 2);
+    assert.equal(second.length, 2);
+    assert.equal(first.some(id => second.includes(id)), false);
+  } finally {
+    if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    else delete globalThis.crypto;
+  }
+});
+
+test('PushPlus webhook adapter without inline content leaves body undefined for enrichment', () => {
+  const adapted = adaptPushPlusWebhookPayload({
+    shortCode: 'pp-only',
+    title: '短信转发',
+  });
+  assert.equal(adapted.shortCode, 'pp-only');
+  assert.equal(adapted.body, undefined);
 });
