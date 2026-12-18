@@ -5,7 +5,6 @@
 // time and body. Field labels, intercept rules, dedupe identities and Telegram
 // rendering have to agree across those ingresses, so they live here.
 
-const TELEGRAM_MAX_LENGTH = 3900;
 const PUSHPLUS_BASE_URL = 'https://www.pushplus.plus';
 
 // The same value arrives under different labels depending on the sender, so
@@ -114,42 +113,7 @@ function extractSmsContent(text) {
   return contentLines.join('\n');
 }
 
-function escapeTelegramHtml(text) {
-  return String(text || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function buildTelegramText(message) {
-  const fields = parseSmsFields(message.text);
-  const smsContent = extractSmsContent(message.text);
-  return [
-    `📩 <b>${escapeTelegramHtml(message.sourceLabel || 'PushPlus SMS')}</b>`,
-    `发件人：${escapeTelegramHtml(fields.sender || '-')}`,
-    `发件时间：${escapeTelegramHtml(fields.sentAt || '-')}`,
-    '',
-    '<b>短信内容：</b>',
-    escapeTelegramHtml(smsContent || '-'),
-  ].join('\n');
-}
-
-// Telegram rejects messages over 4096 characters; chunks are cut on a newline
-// when one exists in the last 40% of the window.
-function splitTelegramText(text, maxLength = TELEGRAM_MAX_LENGTH) {
-  const source = String(text || '');
-  if (source.length <= maxLength) return [source];
-  const chunks = [];
-  let rest = source;
-  while (rest.length > maxLength) {
-    let cut = rest.lastIndexOf('\n', maxLength);
-    if (cut < Math.floor(maxLength * 0.6)) cut = maxLength;
-    chunks.push(rest.slice(0, cut));
-    rest = rest.slice(cut).replace(/^\n+/, '');
-  }
-  if (rest) chunks.push(rest);
-  return chunks;
-}
+// SMS content extraction ends here; Telegram formatting lives in src/telegram-formatter.js.
 
 function compactText(text) {
   return String(text || '').replace(/\s+/g, '');
@@ -396,9 +360,9 @@ export async function messageSourceIds(message, text) {
   // The same SMS reaches the Worker through more than one ingress with
   // different identifiers, so sender, sent time and body form a fingerprint.
   const fields = parseSmsFields(text);
-  const content = extractSmsContent(text).trim();
-  const sender = String(fields.sender || '').replace(/\s+/g, '');
-  const sentAtDigits = String(fields.sentAt || '').replace(/\D/g, '').slice(0, 14);
+  const content = (message.body !== undefined ? String(message.body) : extractSmsContent(text)).trim();
+  const sender = String(message.sender || fields.sender || '').replace(/\s+/g, '');
+  const sentAtDigits = String(message.sentAt || fields.sentAt || '').replace(/\D/g, '').slice(0, 14);
   if (sender && sentAtDigits.length >= 12 && content) {
     const fingerprint = await sha256Hex([
       'sms-fingerprint-v1',
@@ -413,7 +377,6 @@ export async function messageSourceIds(message, text) {
 
 export {
   PUSHPLUS_BASE_URL,
-  buildTelegramText,
   extractSmsContent,
   findInterceptRule,
   htmlToText,
@@ -429,5 +392,4 @@ export {
   pushPlusAccessKeyRequest,
   pushPlusUrl,
   sha256Hex,
-  splitTelegramText,
 };

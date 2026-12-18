@@ -12,9 +12,8 @@ import {
   messageSourceIds,
   parsePushPlusUpdateTime,
   parseSmsFields,
-  buildTelegramText,
-  splitTelegramText,
 } from '../src/pipeline.js';
+import { buildTelegramText, splitTelegramText } from '../src/telegram-formatter.js';
 
 test('converts PushPlus html to text', () => {
   const text = htmlToText('<p>验证码&#65306;406560&nbsp;</p><script>ignore()</script><div>发件号码:10001</div>');

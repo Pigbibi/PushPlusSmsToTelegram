@@ -96,7 +96,8 @@ test('scheduled recovery forwards the oldest visible failed webhook delivery wit
 
   assert.equal(telegramMessages.length, 2);
   assert.match(telegramMessages[0], /恢复测试/);
-  assert.match(telegramMessages[1], /Recovered 1 message/);
+  assert.match(telegramMessages[1], /PushPlus 漏发兜底通知/);
+  assert.match(telegramMessages[1], /补发成功：<code>1<\/code>/);
   assert.equal(stored.has(recoveredKey), true);
   assert.equal(accessKeyCalls, 1);
 });

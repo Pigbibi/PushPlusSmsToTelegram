@@ -1,38 +1,43 @@
 import {
-  buildTelegramText,
-  htmlToText,
-  interceptShouldSilence,
-  interceptShouldStore,
-  isTruthy,
-  messageSourceIds,
-  parsePushPlusUpdateTime,
-  parseSmsFields,
-  pickField,
-  sha256Hex,
-  splitTelegramText,
-} from './src/pipeline.js';
+  CALLBACK_TOKEN_PATHS,
+  HARDWARE_TOKEN_PATHS,
+  adaptHardwarePayload,
+  adaptPushPlusCallbackPayload,
+  adaptPushPlusWebhookPayload,
+  adaptSmsForwarderPayload,
+  authorizeSmsForwarderPayload,
+  parseWebhookPayload,
+  requestToken,
+  tokensEqual,
+} from './src/ingress.js';
 import {
-  DEDUPE_KEY_PREFIX,
-  FORWARDED_TTL_SECONDS,
   InterceptLeaseCoordinator,
   authorizeInterceptLeaseRequest,
-  bearerToken,
-  findEffectiveInterceptRule,
   inboxToken,
-  interceptLeaseCoordinator,
   jsonResponse,
   processInterceptLease,
 } from './src/intercept-lease.js';
+import {
+  alreadyForwarded,
+  dedupeKey,
+  forwardMessage,
+  inboxMessages,
+  requireEnv,
+} from './src/message-pipeline.js';
+import {
+  isTruthy,
+  parsePushPlusUpdateTime,
+} from './src/pipeline.js';
 import { createPushPlusClient } from './src/pushplus-client.js';
 import {
   DEFAULT_TELEGRAM_TIMEOUT_MS,
   numberSetting as numberEnv,
   sendTelegram,
 } from './src/telegram.js';
+import { buildRecoveryAlertText } from './src/telegram-formatter.js';
 
 export { InterceptLeaseCoordinator };
 
-const INBOX_TTL_SECONDS = 60 * 60 * 6;
 const DEFAULT_CLEANUP_RETENTION_DAYS = 90;
 const DEFAULT_CLEANUP_PAGE_SIZE = 50;
 const DEFAULT_CLEANUP_MAX_PAGES = 10;
@@ -44,8 +49,7 @@ const DEFAULT_RECOVERY_MAX_PAGES = 2;
 const DEFAULT_RECOVERY_MAX_MESSAGES = 20;
 const RECOVERY_CRON = '3,13,23,33,43,53 * * * *';
 const CLEANUP_CRON = '17 3 * * *';
-const DEFAULT_SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS = 60 * 60;
-const IGNORED_DEDUPE_TTL_SECONDS = 60 * 60 * 24 * 30;
+
 const pushPlus = createPushPlusClient();
 const {
   deletePushPlusMessage,
@@ -67,34 +71,8 @@ function pushPlusSuccessResponse() {
   });
 }
 
-async function dedupeKey(sourceId, env) {
-  return `${DEDUPE_KEY_PREFIX}${await sha256Hex(`${env.STATE_SECRET || ''}:${sourceId}`)}`;
-}
-
-async function dedupeKeys(sourceIds, env) {
-  return Promise.all(sourceIds.map(sourceId => dedupeKey(sourceId, env)));
-}
-
-async function existingDedupeValue(keys, env) {
-  for (const key of keys) {
-    const value = await env.FORWARDED_KV.get(key);
-    if (value) return value;
-  }
-  return '';
-}
-
-async function putDedupeKeys(keys, value, env, expirationTtl = FORWARDED_TTL_SECONDS) {
-  await Promise.all(keys.map(key => env.FORWARDED_KV.put(key, value, { expirationTtl })));
-}
-
-async function inboxKey(sourceId, receivedAt, env) {
-  return `inbox:${String(receivedAt || Date.now()).padStart(13, '0')}:${await sha256Hex(`${env.STATE_SECRET || ''}:${sourceId}`)}`;
-}
-
-async function alreadyForwarded(shortCode, env) {
-  requireEnv(env, 'STATE_SECRET');
-  if (!env.FORWARDED_KV) throw new Error('Missing KV binding: FORWARDED_KV');
-  return Boolean(await env.FORWARDED_KV.get(await dedupeKey(shortCode, env)));
+function forwardPushPlusMessage(env, message) {
+  return forwardMessage(env, message, { fetchPushPlusDetail });
 }
 
 async function cleanupPushPlusMessages(env) {
@@ -113,6 +91,7 @@ async function cleanupPushPlusMessages(env) {
   const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
   const candidates = [];
   let scanned = 0;
+
   for (let current = 1; current <= maxPages && candidates.length < maxDeletes; current += 1) {
     const { items, pages } = await withPushPlusAccessKey(
       env,
@@ -308,11 +287,11 @@ async function recoverPushPlusMessages(env) {
     try {
       await sendTelegram({
         env,
-        text: [
-          '⚠️ PushPlus realtime delivery missed messages',
-          `Recovered ${counts.forwarded} message(s)`,
-          `Processed ${processed}; failed ${counts.failed}`,
-        ].join('\n'),
+        text: buildRecoveryAlertText({
+          forwarded: counts.forwarded,
+          processed,
+          failed: counts.failed,
+        }),
       });
     } catch (err) {
       console.error(`PushPlus recovery alert failed: ${err.message}`);
@@ -329,63 +308,10 @@ async function recoverPushPlusMessages(env) {
   };
 }
 
-function requireEnv(env, name) {
-  if (!env[name]) throw new Error(`Missing env: ${name}`);
-}
-
 function authorizeInboxRequest(request, env, url) {
   const expected = inboxToken(env);
   if (!expected) return false;
-  return bearerToken(request) === expected || url.searchParams.get('token') === expected;
-}
-
-async function storeInboxMessage(env, message) {
-  if (!env.FORWARDED_KV) throw new Error('Missing KV binding: FORWARDED_KV');
-  const text = message.text || '';
-  if (!text) return;
-  const fields = parseSmsFields(text);
-  const timestamp = Number(message.receivedAt);
-  const receivedAt = Number.isFinite(timestamp) ? timestamp : Date.now();
-  const sourceId = message.sourceId || message.shortCode || message.url || await sha256Hex(`${message.title || ''}\n${text}`);
-  const key = await inboxKey(sourceId, receivedAt, env);
-  // Readers reuse a short-lived snapshot; drop it before and after the write
-  // so a read that started during the write cannot stick around as a stale hit.
-  invalidateInboxSnapshot(env);
-  try {
-    await env.FORWARDED_KV.put(key, JSON.stringify({
-      id: sourceId,
-      sender: fields.sender || '',
-      text,
-      receivedAt,
-      title: message.title || '',
-    }), { expirationTtl: INBOX_TTL_SECONDS });
-  } finally {
-    invalidateInboxSnapshot(env);
-  }
-}
-
-const inboxSnapshots = new WeakMap();
-
-function invalidateInboxSnapshot(env) {
-  if (env.FORWARDED_KV) inboxSnapshots.delete(env.FORWARDED_KV);
-}
-
-async function inboxMessages(store) {
-  let entry = inboxSnapshots.get(store);
-  if (!entry || entry.until <= Date.now()) {
-    entry = { until: Date.now() + 5000, promise: (async () => {
-      const list = await store.list({ prefix: 'inbox:' });
-      const messages = [];
-      for (const key of list.keys) {
-        const raw = await store.get(key.name);
-        if (raw) messages.push(JSON.parse(raw));
-      }
-      return messages;
-    })() };
-    inboxSnapshots.set(store, entry);
-    entry.promise.catch(() => { if (inboxSnapshots.get(store) === entry) inboxSnapshots.delete(store); });
-  }
-  return entry.promise;
+  return requestToken(request, url, []) === expected;
 }
 
 async function processMessages(request, env, url) {
@@ -444,196 +370,6 @@ async function processTelegramDiagnostic(request, env) {
   return jsonResponse({ code: 200, reachable: true });
 }
 
-async function forwardPushPlusMessage(env, message) {
-  requireEnv(env, 'STATE_SECRET');
-  if (!env.FORWARDED_KV) throw new Error('Missing KV binding: FORWARDED_KV');
-
-  let text = message.text || '';
-  if (!text && message.shortCode) {
-    text = await fetchPushPlusDetail(env, message.shortCode);
-  }
-  if (!text) return 'empty';
-  const sourceIds = await messageSourceIds(message, text);
-  if (!sourceIds.length) return 'empty';
-  const keys = await dedupeKeys(sourceIds, env);
-  const existingValue = await existingDedupeValue(keys, env);
-  if (existingValue) {
-    await putDedupeKeys(keys, `duplicate:${String(existingValue).slice(0, 128)}`, env);
-    return 'duplicates';
-  }
-  const intercept = await findEffectiveInterceptRule({ ...message, text }, env);
-  const interceptRule = intercept.rule;
-  if (interceptRule) {
-    if (interceptShouldStore(interceptRule)) {
-      await storeInboxMessage(env, { ...message, text });
-    }
-    if (interceptShouldSilence(interceptRule)) {
-      const response = await interceptLeaseCoordinator(env, 'sms-delivery').fetch(new Request(
-        'https://intercept-leases.internal/suppress', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ keys }),
-        },
-      ));
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !['suppressed', 'duplicates'].includes(result.state)) {
-        throw new Error('Durable suppression not confirmed');
-      }
-      await putDedupeKeys(keys, `intercept:${interceptRule.name || 'silence'}`, env);
-      console.log(JSON.stringify({
-        event: 'intercept_decision',
-        decision: 'silenced',
-        rule: interceptRule.name || 'silence',
-        leased: intercept.leased,
-        presets: intercept.presets,
-      }));
-      return 'intercepted';
-    }
-  }
-  if (intercept.leased) {
-    // A held lease that matches nothing is the failure mode that lets an OTP
-    // reach Telegram, so record it instead of failing silently.
-    console.warn(JSON.stringify({
-      event: 'intercept_decision',
-      decision: 'no_rule_match_while_leased',
-      leased: true,
-      presets: intercept.presets,
-    }));
-  }
-
-  if (env.MESSAGE_TITLE_KEYWORD && !String(message.title || '').includes(env.MESSAGE_TITLE_KEYWORD)) {
-    await putDedupeKeys(keys, 'ignored', env, IGNORED_DEDUPE_TTL_SECONDS);
-    return 'filtered';
-  }
-  if (env.MESSAGE_BODY_KEYWORD && !text.includes(env.MESSAGE_BODY_KEYWORD)) {
-    await putDedupeKeys(keys, 'ignored', env, IGNORED_DEDUPE_TTL_SECONDS);
-    return 'filtered';
-  }
-
-  requireEnv(env, 'TELEGRAM_BOT_TOKEN');
-  requireEnv(env, 'TELEGRAM_CHAT_ID');
-  const telegramMessage = { title: message.title || '短信转发', sourceLabel: message.sourceLabel, text };
-  const response = await interceptLeaseCoordinator(env, 'sms-delivery').fetch(new Request(
-    'https://intercept-leases.internal/deliver', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ keys, chunks: splitTelegramText(buildTelegramText(telegramMessage)) }),
-    },
-  ));
-  const result = await response.json();
-  if (!response.ok || !['forwarded', 'duplicates'].includes(result.state)) {
-    throw new Error('Telegram delivery not confirmed; durable review may be required');
-  }
-  await putDedupeKeys(keys, new Date().toISOString(), env);
-  return result.state;
-}
-
-const CALLBACK_TOKEN_PATHS = ['/pushplus/callback/', '/pushplus/webhook/'];
-const HARDWARE_TOKEN_PATHS = ['/device/webhook/'];
-
-// PushPlus, SmsForwarder and the hardware gateway all put the shared secret in
-// whichever place is easiest for them: a bearer header, a path segment or a
-// query parameter. Only the path prefixes differ per ingress.
-function requestToken(request, url, pathPrefixes) {
-  const bearer = bearerToken(request);
-  if (bearer) return bearer;
-  for (const prefix of pathPrefixes) {
-    if (url.pathname.startsWith(prefix)) return decodeURIComponent(url.pathname.slice(prefix.length));
-  }
-  return url.searchParams.get('token') || '';
-}
-
-async function tokensEqual(candidate, expected) {
-  const encoder = new TextEncoder();
-  const [candidateHash, expectedHash] = await Promise.all([
-    crypto.subtle.digest('SHA-256', encoder.encode(String(candidate || ''))),
-    crypto.subtle.digest('SHA-256', encoder.encode(String(expected || ''))),
-  ]);
-  const left = new Uint8Array(candidateHash);
-  const right = new Uint8Array(expectedHash);
-  let mismatch = String(candidate || '').length ^ String(expected || '').length;
-  for (let index = 0; index < left.length; index += 1) mismatch |= left[index] ^ right[index];
-  return mismatch === 0;
-}
-
-function shortCodeFromUrl(url) {
-  const match = String(url || '').match(/\/shortMessage\/([^/?#]+)/);
-  return match ? decodeURIComponent(match[1]) : '';
-}
-
-async function parseWebhookPayload(request) {
-  const contentType = request.headers.get('content-type') || '';
-  const raw = await request.text();
-  if (contentType.includes('application/json')) {
-    return JSON.parse(raw || '{}');
-  }
-  if (contentType.includes('application/x-www-form-urlencoded')) {
-    return Object.fromEntries(new URLSearchParams(raw));
-  }
-  return { content: raw };
-}
-
-function decodeBase64Signature(value) {
-  let normalized = String(value || '').trim().replace(/ /g, '+');
-  try {
-    normalized = decodeURIComponent(normalized);
-  } catch {
-    return null;
-  }
-  try {
-    return Uint8Array.from(atob(normalized), character => character.charCodeAt(0));
-  } catch {
-    return null;
-  }
-}
-
-let smsVerificationKey;
-function smsKey(secret) {
-  if (!smsVerificationKey || smsVerificationKey.secret !== secret) {
-    const entry = { secret, promise: crypto.subtle.importKey('raw', new TextEncoder().encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']) };
-    smsVerificationKey = entry;
-    entry.promise.catch(() => { if (smsVerificationKey === entry) smsVerificationKey = undefined; });
-  }
-  return smsVerificationKey.promise;
-}
-
-async function authorizeSmsForwarderPayload(payload, env) {
-  const secret = String(env.SMSFORWARDER_WEBHOOK_SECRET || '');
-  if (!secret) throw new Error('Missing env: SMSFORWARDER_WEBHOOK_SECRET');
-  const timestamp = Number(payload.timestamp);
-  const signature = decodeBase64Signature(payload.sign || payload.signature);
-  if (!Number.isFinite(timestamp) || !signature?.length) return false;
-  const maxClockSkewSeconds = numberEnv(
-    env,
-    'SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS',
-    DEFAULT_SMSFORWARDER_MAX_CLOCK_SKEW_SECONDS,
-    { min: 60, max: 24 * 60 * 60 },
-  );
-  if (Math.abs(Date.now() - timestamp) > maxClockSkewSeconds * 1000) return false;
-  const key = await smsKey(secret);
-  return crypto.subtle.verify(
-    'HMAC',
-    key,
-    signature,
-    new TextEncoder().encode(`${timestamp}\n${secret}`),
-  );
-}
-
-function smsForwarderText(payload) {
-  const content = htmlToText(
-    payload.content || payload.message || payload.orgContent || payload.org_content || payload.text || '',
-  );
-  const sender = String(payload.sender || payload.from || '').trim();
-  const sentAt = String(
-    payload.sentAt || payload.sent_at || payload.receiveTime || payload.receive_time || '',
-  ).trim();
-  const fields = parseSmsFields(content);
-  const lines = [content];
-  if (sender && !fields.sender) lines.push(`发件号码: ${sender}`);
-  if (sentAt && !fields.sentAt) lines.push(`发件时间: ${sentAt}`);
-  if (!/(?:^|\n)\s*#SMS\b/i.test(content)) lines.push('#SMS');
-  return lines.filter(Boolean).join('\n');
-}
-
 async function processSmsForwarderWebhook(request, env) {
   if (request.method !== 'POST') {
     return jsonResponse({ code: 405, msg: 'method not allowed' }, 405);
@@ -642,16 +378,11 @@ async function processSmsForwarderWebhook(request, env) {
   if (!await authorizeSmsForwarderPayload(payload, env)) {
     return jsonResponse({ code: 401, msg: 'unauthorized' }, 401);
   }
-  const sourceId = String(payload.sourceId || payload.source_id || '').trim();
-  if (sourceId.length > 256) {
-    return jsonResponse({ code: 400, msg: 'invalid sourceId' }, 400);
+  const adapted = adaptSmsForwarderPayload(payload);
+  if (adapted.error) {
+    return jsonResponse({ code: 400, msg: adapted.error }, 400);
   }
-  await forwardPushPlusMessage(env, {
-    sourceId: sourceId ? `smsforwarder:${sourceId}` : '',
-    sourceLabel: 'SMS',
-    title: '短信转发',
-    text: smsForwarderText(payload),
-  });
+  await forwardPushPlusMessage(env, adapted.message);
   return pushPlusSuccessResponse();
 }
 
@@ -671,24 +402,12 @@ async function processHardwareWebhook(request, env, url) {
   } catch {
     return jsonResponse({ code: 400, msg: 'invalid payload' }, 400);
   }
-  const sourceId = String(payload.sourceId || payload.source_id || '').trim();
-  const sender = String(payload.sender || payload.from || '').trim();
-  const sentAt = String(
-    payload.sentAt || payload.sent_at || payload.timestamp || payload.time || '',
-  ).trim();
-  const content = String(
-    payload.content || payload.message || payload.text || '',
-  ).trim();
-  if (!content || sourceId.length > 256 || sender.length > 256 || sentAt.length > 128 || content.length > 64_000) {
-    return jsonResponse({ code: 400, msg: 'invalid SMS payload' }, 400);
+  const adapted = adaptHardwarePayload(payload);
+  if (adapted.error) {
+    return jsonResponse({ code: 400, msg: adapted.error }, 400);
   }
 
-  await forwardPushPlusMessage(env, {
-    sourceId: sourceId ? `hardware:${sourceId}` : '',
-    sourceLabel: 'SMS',
-    title: '短信转发',
-    text: smsForwarderText({ content, sender, sentAt }),
-  });
+  await forwardPushPlusMessage(env, adapted.message);
   return pushPlusSuccessResponse();
 }
 
@@ -698,16 +417,13 @@ async function processCallback(request, env, url) {
   if (!env.FORWARDED_KV) throw new Error('Missing KV binding: FORWARDED_KV');
 
   const payload = await request.json().catch(() => ({}));
-  const messageInfo = payload.messageInfo || {};
-  const shortCode = messageInfo.shortCode || payload.shortCode || '';
-  const sendStatus = Number(messageInfo.sendStatus ?? payload.sendStatus ?? 2);
-  if (!shortCode) return;
-  if (sendStatus !== 2) return;
+  const message = adaptPushPlusCallbackPayload(payload);
+  if (!message) return;
   if (requestToken(request, url, CALLBACK_TOKEN_PATHS) !== env.CALLBACK_TOKEN) {
     console.warn('PushPlus callback token mismatch; skipped');
     return;
   }
-  await forwardPushPlusMessage(env, { shortCode, title: payload.title || '短信转发' });
+  await forwardPushPlusMessage(env, message);
 }
 
 async function processWebhook(request, env, url) {
@@ -718,17 +434,7 @@ async function processWebhook(request, env, url) {
   if (request.method !== 'POST') return pushPlusSuccessResponse();
 
   const payload = await parseWebhookPayload(request);
-  const content = payload.content || payload.text || payload.message || '';
-  const title = payload.title || payload.messageTitle || pickField(content, ['标题', 'title']) || '短信转发';
-  const urlValue = payload.url || payload.messageUrl || pickField(content, ['链接', 'url']) || '';
-  const text = htmlToText(content);
-  await forwardPushPlusMessage(env, {
-    sourceId: payload.shortCode || shortCodeFromUrl(urlValue) || urlValue,
-    shortCode: payload.shortCode || shortCodeFromUrl(urlValue),
-    title,
-    text,
-    url: urlValue,
-  });
+  await forwardPushPlusMessage(env, adaptPushPlusWebhookPayload(payload));
   return pushPlusSuccessResponse();
 }
 
