@@ -2,13 +2,12 @@
 import { fetchRecentMessages } from './pushplus.js';
 import { loadState, saveState, messageId, hasForwarded, markForwarded } from './state.js';
 import {
-  buildTelegramText,
   findInterceptRule,
   interceptShouldSilence,
   loadInterceptRules,
   parseSmsFields,
-  splitTelegramText,
 } from './pipeline.js';
+import { buildTelegramText, splitTelegramText } from './telegram-formatter.js';
 import { sendTelegramMessage } from './telegram.js';
 
 function env(name, fallback = '') {
