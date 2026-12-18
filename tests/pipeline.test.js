@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import {
+  WORKFLOW_LEASED_PRESETS,
   extractSmsContent,
   findInterceptRule,
   htmlToText,
@@ -277,4 +278,64 @@ test('PushPlus webhook adapter without inline content leaves body undefined for 
   });
   assert.equal(adapted.shortCode, 'pp-only');
   assert.equal(adapted.body, undefined);
+});
+
+test('messageMatchesRule honors textExcludesAny guardrails', () => {
+  const rule = {
+    name: 'routine-notice',
+    action: 'silence',
+    textIncludesAll: ['【广东省12345热线平台】', '受理编号'],
+    textExcludesAny: ['验证码', '不予受理'],
+  };
+  assert.equal(
+    messageMatchesRule('【广东省12345热线平台】您好！您的诉求已受理，受理编号（01260000000000000001）。', rule),
+    true,
+  );
+  assert.equal(
+    messageMatchesRule('【广东省12345热线平台】受理编号（01260000000000000001），验证码123456。', rule),
+    false,
+  );
+  assert.equal(
+    messageMatchesRule('【广东省12345热线平台】受理编号（01260000000000000001），不予受理。', rule),
+    false,
+  );
+});
+
+test('hotline-12345-routine-silent silences routine templates without storing or affecting OTPs', () => {
+  assert.equal(WORKFLOW_LEASED_PRESETS.has('hotline-12345-routine-silent'), false);
+  const rules = loadInterceptRules({ SMS_INTERCEPT_PRESETS: 'hotline-12345-routine-silent' });
+  assert.equal(rules.length, 3);
+
+  const gdAccepted = findInterceptRule(
+    '【广东省12345热线平台】您好！您的诉求已受理，受理编号（01260000000000000001），请通过广东省12345热线平台“即接即办”微信小程序，进入“我的-我的诉求”查看办理进度、补充材料或发起催办，感谢您的支持！',
+    rules,
+  );
+  assert.equal(gdAccepted?.name, 'hotline-12345-gd-accepted');
+  assert.equal(interceptShouldSilence(gdAccepted), true);
+  assert.equal(interceptShouldStore(gdAccepted), false);
+
+  const gzReceived = findInterceptRule(
+    '【广州政务】您的事项（编号0126000000000000002）已收到，如属分类处理或需补充将告知。可在微信广州12345个人中心查进度',
+    rules,
+  );
+  assert.equal(gzReceived?.name, 'hotline-12345-gz-received');
+  assert.equal(interceptShouldSilence(gzReceived), true);
+  assert.equal(interceptShouldStore(gzReceived), false);
+
+  const gdReplied = findInterceptRule(
+    '【广东省12345热线平台】举报示例门店用工台账问题（工单编号：01260000000000000003）已有回复。请通过广东省12345热线平台“即接即办”微信小程序，进入“我的-我的诉求”，查询处理结果并于7天内进行评价，感谢您的支持！',
+    rules,
+  );
+  assert.equal(gdReplied?.name, 'hotline-12345-gd-replied');
+  assert.equal(interceptShouldSilence(gdReplied), true);
+  assert.equal(interceptShouldStore(gdReplied), false);
+
+  assert.equal(
+    findInterceptRule('【广东省12345热线平台】您的登录验证码为123456，请勿泄露。', rules),
+    null,
+  );
+  assert.equal(
+    findInterceptRule('【广州政务】您的事项（编号0126000000000000002）已收到，需补正材料，可在微信广州12345个人中心查进度。', rules),
+    null,
+  );
 });
