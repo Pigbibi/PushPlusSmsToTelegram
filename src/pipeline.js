@@ -268,6 +268,12 @@ function hotline12345RoutinePresetRules() {
       textIncludesAll: ['【广东省12345热线平台】', '已有回复', '工单编号', '7天内进行评价'],
       textExcludesAny,
     },
+    {
+      name: 'hotline-12345-gz-completed',
+      action: 'silence',
+      textIncludesAll: ['【广州政务】', '事项编号', '处理完毕', '广州12345', '进行评价'],
+      textExcludesAny,
+    },
   ];
 }
 

@@ -161,9 +161,9 @@ as built-in presets for verification messages. Static presets remain active unti
 the next deployment removes them, so workflow automation should use a lease instead.
 
 `hotline-12345-routine-silent` is a static-only (`leaseable: false`) preset that
-silences routine Guangdong/Guangzhou 12345 acceptance, receipt, and reply-ready
-template notices without storing them, while excluding OTP and rejection/amendment
-keywords (`验证码`, `不予受理`, `退回`, `补正`). It is disabled by default.
+silences routine Guangdong/Guangzhou 12345 acceptance, receipt, completion, and
+reply-ready template notices without storing them, while excluding OTP and
+rejection/amendment keywords (`验证码`, `不予受理`, `退回`, `补正`). It is disabled by default.
 
 ## Workflow-scoped intercept leases
 
