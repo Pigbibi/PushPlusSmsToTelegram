@@ -250,6 +250,12 @@ function hotline12345RoutinePresetRules() {
       textIncludesAll: ['【广州政务】', '事项编号', '处理完毕', '广州12345', '进行评价'],
       textExcludesAny,
     },
+    {
+      name: 'hotline-12345-gz-dispatched',
+      action: 'silence',
+      textIncludesAll: ['【广州政务】', '广州12345', '登记工单并转派'],
+      textExcludesAny,
+    },
   ];
 }
 
