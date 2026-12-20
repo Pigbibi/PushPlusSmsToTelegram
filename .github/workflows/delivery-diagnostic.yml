@@ -13,6 +13,7 @@ concurrency:
 jobs:
   diagnose:
     runs-on: ubuntu-latest
+    environment: main-credentials
     timeout-minutes: 30
     env:
       PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
