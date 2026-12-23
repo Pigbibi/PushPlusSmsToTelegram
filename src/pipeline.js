@@ -223,6 +223,18 @@ function guangdongSsoPresetRules(env, { leased = false } = {}) {
   return [rule];
 }
 
+function womailLoginPresetRules(env, { leased = false } = {}) {
+  const rule = {
+    name: 'womail-login',
+    action: 'silence-store',
+    textIncludesAll: ['验证码'],
+    textIncludesAny: ['沃邮箱', 'wo.cn', '沃邮', '中国联通', '联通在线'],
+  };
+  if (env.WOMAIL_SMS_SENDER && !leased) rule.senderIncludes = env.WOMAIL_SMS_SENDER;
+  if (env.WOMAIL_SMS_KEYWORD) rule.textIncludesAny = [env.WOMAIL_SMS_KEYWORD];
+  return [rule];
+}
+
 function hotline12345RoutinePresetRules() {
   const textExcludesAny = ['验证码', '不予受理', '退回', '补正'];
   return [
@@ -256,6 +268,12 @@ function hotline12345RoutinePresetRules() {
       textIncludesAll: ['【广州政务】', '广州12345', '登记工单并转派'],
       textExcludesAny,
     },
+    {
+      name: 'hotline-12345-gz-split-dispatched',
+      action: 'silence',
+      textIncludesAll: ['【广州政务】', '广州12345', '事项编号', '转派至相应部门跟进'],
+      textExcludesAny,
+    },
   ];
 }
 
@@ -264,6 +282,7 @@ function hotline12345RoutinePresetRules() {
 const PRESETS = {
   'telecom-claim-silent': { leaseable: true, build: telecomClaimPresetRules },
   'guangdong-sso-auth': { leaseable: true, build: guangdongSsoPresetRules },
+  'womail-login': { leaseable: true, build: womailLoginPresetRules },
   'hotline-12345-routine-silent': { leaseable: false, build: hotline12345RoutinePresetRules },
 };
 

@@ -433,7 +433,7 @@ test('silenced OTP stays durably suppressed across KV reset after lease release'
   assert.equal(JSON.stringify(deliveryRecords).includes('123456'), false);
 });
 
-test('worker rejects retired WoMail and Court Online leases and never intercepts petition OTPs', async () => {
+test('worker intercepts WoMail OTPs only during active lease, rejects Court Online lease, and keeps unrelated SMS', async () => {
   const { default: worker, InterceptLeaseCoordinator } = await loadWorker();
   const originalFetch = globalThis.fetch;
   const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
@@ -471,15 +471,43 @@ test('worker rejects retired WoMail and Court Online leases and never intercepts
   ), env, {});
 
   try {
+    // Without lease, WoMail OTP forwards to Telegram normally.
+    const before = await postSms('wo-before', '【沃邮箱】登录验证码为654321\n发件号码: 10010');
+    assert.equal(before.status, 200);
+    assert.equal(telegramCalls, 1);
+
+    // Acquire womail-login lease -> WoMail and Unicom Online OTPs are silenced and stored.
     const acqWo = await worker.fetch(new Request(
       'https://worker.example.test/intercepts/leases/womail-login/run-wo-1',
       {
         method: 'PUT',
         headers: { authorization: 'Bearer inbox-token', 'content-type': 'application/json' },
-        body: JSON.stringify({ ttlSeconds: 300 }),
+        body: JSON.stringify({ ttlSeconds: 60 }),
       },
     ), env, {});
-    assert.equal(acqWo.status, 400);
+    assert.equal(acqWo.status, 200);
+
+    const duringWo = await postSms('wo-during', '【沃邮箱】登录验证码为654322\n发件号码: 10010');
+    assert.equal(duringWo.status, 200);
+    assert.equal(telegramCalls, 1);
+
+    const duringWoOnline = await postSms('wo-online-during', '【联通在线】验证码：654329，有效期5分钟，如非本人操作，请忽略此短信。\n发件号码: 10680000');
+    assert.equal(duringWoOnline.status, 200);
+    assert.equal(telegramCalls, 1);
+
+    const unrelatedDuringLease = await postSms('other-during', '【某银行】您的尾号0000账户收入100元\n发件号码: 95500');
+    assert.equal(unrelatedDuringLease.status, 200);
+    assert.equal(telegramCalls, 2);
+
+    const relWo = await worker.fetch(new Request(
+      'https://worker.example.test/intercepts/leases/womail-login/run-wo-1',
+      { method: 'DELETE', headers: { authorization: 'Bearer inbox-token' } },
+    ), env, {});
+    assert.equal(relWo.status, 200);
+
+    const afterWo = await postSms('wo-after', '【联通在线】验证码：654323，有效期5分钟\n发件号码: 10680000');
+    assert.equal(afterWo.status, 200);
+    assert.equal(telegramCalls, 3);
 
     const acqCourt = await worker.fetch(new Request(
       'https://worker.example.test/intercepts/leases/court-online-login/run-court-1',
@@ -503,11 +531,11 @@ test('worker rejects retired WoMail and Court Online leases and never intercepts
 
     const petitionSms = await postSms('petition-during', '【广东信访】您的网上信访验证码为778899\n发件号码: 10690001');
     assert.equal(petitionSms.status, 200);
-    assert.equal(telegramCalls, 1);
+    assert.equal(telegramCalls, 4);
 
     const courtSms = await postSms('court-during', '【人民法院在线服务】您的短信验证码为778899\n发件号码: 10690001');
     assert.equal(courtSms.status, 200);
-    assert.equal(telegramCalls, 2);
+    assert.equal(telegramCalls, 5);
 
     const relGd = await worker.fetch(new Request(
       'https://worker.example.test/intercepts/leases/guangdong-sso-auth/run-gd-1',
@@ -522,4 +550,6 @@ test('worker rejects retired WoMail and Court Online leases and never intercepts
       delete globalThis.crypto;
     }
   }
+
+  assert.equal([...stored.values()].includes('intercept:womail-login'), true);
 });
