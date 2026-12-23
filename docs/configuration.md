@@ -156,14 +156,16 @@ Actions:
 `SMS_INTERCEPT_PRESETS=telecom-claim-silent` stores and silences recognized
 Beijing Telecom verification and success messages. It is disabled by default.
 
-`guangdong-sso-auth` is also available as a built-in preset for Guangdong SSO
-verification messages. Static presets remain active until the next deployment
-removes them, so workflow automation should use a lease instead.
+`guangdong-sso-auth` and `womail-login` are also available as built-in presets
+for Guangdong SSO and WoMail/China Unicom verification messages. Static presets
+remain active until the next deployment removes them, so workflow automation
+should use a lease instead.
 
 `hotline-12345-routine-silent` is a static-only (`leaseable: false`) preset that
-silences routine Guangdong/Guangzhou 12345 acceptance, receipt, completion, and
-reply-ready template notices without storing them, while excluding OTP and
-rejection/amendment keywords (`验证码`, `不予受理`, `退回`, `补正`). It is disabled by default.
+silences routine Guangdong/Guangzhou 12345 acceptance, receipt, dispatch/split,
+completion, and reply-ready template notices without storing them, while
+excluding OTP and rejection/amendment keywords (`验证码`, `不予受理`, `退回`,
+`补正`). It is disabled by default.
 
 ## Workflow-scoped intercept leases
 
@@ -186,7 +188,8 @@ DELETE /intercepts/leases/<preset>/<lease-id>
 Authorization: Bearer <INBOX_TOKEN>
 ```
 
-Supported presets are `telecom-claim-silent` and `guangdong-sso-auth`. Lease
+Supported presets are `telecom-claim-silent`, `guangdong-sso-auth`, and
+`womail-login`. Lease
 IDs may contain letters, numbers, dots, underscores, and hyphens. Each lease is
 stored independently in a strongly consistent Durable Object, so activation is
 visible before the acquire request returns.
