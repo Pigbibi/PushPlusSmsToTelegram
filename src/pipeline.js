@@ -274,6 +274,20 @@ function hotline12345RoutinePresetRules() {
       textIncludesAll: ['【广州政务】', '广州12345', '事项编号', '转派至相应部门跟进'],
       textExcludesAny,
     },
+    {
+      name: 'hotline-12345-gd-extended',
+      action: 'silence',
+      textIncludesAll: ['【广东省12345热线平台】', '编号'],
+      textIncludesAny: ['申请延期处理', '延期处理', '延期办理'],
+      textExcludesAny,
+    },
+    {
+      name: 'hotline-12345-gz-extended',
+      action: 'silence',
+      textIncludesAll: ['【广州政务】', '广州12345'],
+      textIncludesAny: ['申请延期', '延期处理', '延期办理'],
+      textExcludesAny,
+    },
   ];
 }
 
