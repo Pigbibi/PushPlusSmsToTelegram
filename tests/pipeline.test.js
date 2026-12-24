@@ -304,7 +304,7 @@ test('messageMatchesRule honors textExcludesAny guardrails', () => {
 test('hotline-12345-routine-silent silences routine templates without storing or affecting OTPs', () => {
   assert.equal(WORKFLOW_LEASED_PRESETS.has('hotline-12345-routine-silent'), false);
   const rules = loadInterceptRules({ SMS_INTERCEPT_PRESETS: 'hotline-12345-routine-silent' });
-  assert.equal(rules.length, 8);
+  assert.equal(rules.length, 9);
 
   const gdAccepted = findInterceptRule(
     '【广东省12345热线平台】您好！您的诉求已受理，受理编号（01260000000000000001），请通过广东省12345热线平台“即接即办”微信小程序，进入“我的-我的诉求”查看办理进度、补充材料或发起催办，感谢您的支持！',
@@ -369,6 +369,22 @@ test('hotline-12345-routine-silent silences routine templates without storing or
   assert.equal(gzExtended?.name, 'hotline-12345-gz-extended');
   assert.equal(interceptShouldSilence(gzExtended), true);
   assert.equal(interceptShouldStore(gzExtended), false);
+
+  const gzProgress = findInterceptRule(
+    '【广州政务】您反映的事项（编号01260000000000000008）已有进度，请通过微信“广州12345”个人中心查询，并在5天内评价',
+    rules,
+  );
+  assert.equal(gzProgress?.name, 'hotline-12345-gz-progress');
+  assert.equal(interceptShouldSilence(gzProgress), true);
+  assert.equal(interceptShouldStore(gzProgress), false);
+
+  assert.equal(
+    findInterceptRule(
+      '【广州政务】您反映的事项（编号01260000000000000008）已有进度，需补正材料，请通过微信“广州12345”个人中心查询。',
+      rules,
+    ),
+    null,
+  );
 
   assert.equal(
     findInterceptRule(

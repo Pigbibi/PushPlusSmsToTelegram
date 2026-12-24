@@ -288,6 +288,12 @@ function hotline12345RoutinePresetRules() {
       textIncludesAny: ['申请延期', '延期处理', '延期办理'],
       textExcludesAny,
     },
+    {
+      name: 'hotline-12345-gz-progress',
+      action: 'silence',
+      textIncludesAll: ['【广州政务】', '编号', '已有进度', '广州12345'],
+      textExcludesAny,
+    },
   ];
 }
 
