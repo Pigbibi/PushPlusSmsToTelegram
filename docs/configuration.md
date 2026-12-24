@@ -163,9 +163,9 @@ should use a lease instead.
 
 `hotline-12345-routine-silent` is a static-only (`leaseable: false`) preset that
 silences routine Guangdong/Guangzhou 12345 acceptance, receipt, dispatch/split,
-completion, and reply-ready template notices without storing them, while
-excluding OTP and rejection/amendment keywords (`验证码`, `不予受理`, `退回`,
-`补正`). It is disabled by default.
+extension, completion, and reply-ready template notices without storing them,
+while excluding OTP and rejection/amendment keywords (`验证码`, `不予受理`,
+`退回`, `补正`). It is disabled by default.
 
 ## Workflow-scoped intercept leases
 
