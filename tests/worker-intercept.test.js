@@ -563,7 +563,8 @@ test('worker stores forwarded non-intercepted SMS in private inbox with 30h TTL'
   let telegramCalls = 0;
   Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
   globalThis.fetch = async (url) => {
-    if (String(url).includes('api.telegram.org')) {
+    const parsed = new URL(String(url));
+    if (parsed.protocol === 'https:' && parsed.hostname === 'api.telegram.org') {
       telegramCalls += 1;
       return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
         status: 200,
