@@ -553,3 +553,86 @@ test('worker intercepts WoMail OTPs only during active lease, rejects Court Onli
 
   assert.equal([...stored.values()].includes('intercept:womail-login'), true);
 });
+
+test('worker stores forwarded non-intercepted SMS in private inbox with 30h TTL', async () => {
+  const { default: worker } = await loadWorker();
+  const originalFetch = globalThis.fetch;
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const stored = new Map();
+  const ttls = new Map();
+  let telegramCalls = 0;
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(String(url));
+    if (parsed.protocol === 'https:' && parsed.hostname === 'api.telegram.org') {
+      telegramCalls += 1;
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const env = {
+    CALLBACK_TOKEN: 'callback-token',
+    STATE_SECRET: 'state-secret',
+    INBOX_TOKEN: 'inbox-token',
+    TELEGRAM_BOT_TOKEN: 'telegram-token',
+    TELEGRAM_CHAT_ID: 'chat-id',
+    INTERCEPT_LEASE_COORDINATOR: memoryDurableObjects(),
+    FORWARDED_KV: {
+      get: async key => stored.get(key) || null,
+      put: async (key, value, opts) => {
+        stored.set(key, value);
+        if (opts && typeof opts.expirationTtl === 'number') {
+          ttls.set(key, opts.expirationTtl);
+        }
+      },
+      list: async ({ prefix = '' } = {}) => ({
+        keys: [...stored.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })),
+      }),
+    },
+  };
+
+  try {
+    const webhookRes = await worker.fetch(new Request(
+      'https://worker.example.test/pushplus/webhook/callback-token',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          shortCode: 'forwarded-legal-sms',
+          title: '短信转发',
+          content: [
+            '【人民法院】您有新的电子送达文书，请及时查阅。',
+            '发件号码: 12368',
+          ].join('\n'),
+        }),
+      },
+    ), env, {});
+    assert.equal(webhookRes.status, 200);
+    assert.equal(telegramCalls, 1);
+
+    const inboxKeys = [...stored.keys()].filter(k => k.startsWith('inbox:'));
+    assert.equal(inboxKeys.length, 1);
+    assert.equal(ttls.get(inboxKeys[0]), 60 * 60 * 30);
+
+    const inboxRes = await worker.fetch(new Request(
+      'https://worker.example.test/messages?since=0&limit=30',
+      { headers: { authorization: 'Bearer inbox-token' } },
+    ), env, {});
+    assert.equal(inboxRes.status, 200);
+    const body = await inboxRes.json();
+    assert.equal(body.messages.length, 1);
+    assert.equal(body.messages[0].sender, '12368');
+    assert.match(body.messages[0].text, /电子送达文书/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCrypto) {
+      Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    } else {
+      delete globalThis.crypto;
+    }
+  }
+});

@@ -18,7 +18,7 @@ import {
 } from './pipeline.js';
 import { buildTelegramText, splitTelegramText } from './telegram-formatter.js';
 
-const INBOX_TTL_SECONDS = 60 * 60 * 6;
+const INBOX_TTL_SECONDS = 60 * 60 * 30;
 const IGNORED_DEDUPE_TTL_SECONDS = 60 * 60 * 24 * 30;
 const inboxSnapshots = new WeakMap();
 
@@ -149,6 +149,7 @@ async function interceptStage(ctx) {
   if (interceptRule) {
     if (interceptShouldStore(interceptRule)) {
       await storeInboxMessage(env, message);
+      ctx.inboxStored = true;
     }
     if (interceptShouldSilence(interceptRule)) {
       const response = await interceptLeaseCoordinator(env, 'sms-delivery').fetch(new Request(
@@ -225,6 +226,10 @@ async function deliverTelegramStage(ctx) {
     throw new Error('Telegram delivery not confirmed; durable review may be required');
   }
   await putDedupeKeys(keys, new Date().toISOString(), env);
+  if (result.state === 'forwarded' && !ctx.inboxStored) {
+    await storeInboxMessage(env, message);
+    ctx.inboxStored = true;
+  }
   return { done: true, outcome: result.state };
 }
 
