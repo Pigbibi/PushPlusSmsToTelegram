@@ -297,6 +297,20 @@ function hotline12345RoutinePresetRules() {
   ];
 }
 
+const LOGIN_CODE_TEXT = /验证码|动态码|动态密码|登录码|校验码|短信码|确认码/;
+
+// The caller names the words of the one code it is waiting for. Without them
+// a lease could swallow codes of a bank or another site.
+export function validLoginCodeWords(words) {
+  return Array.isArray(words) && words.length > 0 && words.length <= 40
+    && words.every(word => typeof word === 'string' && word.trim().length >= 2 && word.length <= 64);
+}
+
+export function matchesLoginCode(message, words) {
+  const text = String(message?.text || '').toLowerCase();
+  return LOGIN_CODE_TEXT.test(text) && words.some(word => text.includes(word.trim().toLowerCase()));
+}
+
 // One registry holds a preset's rules and whether a workflow may hold it
 // active, so the lease endpoints cannot accept a preset that has no rules.
 const PRESETS = {

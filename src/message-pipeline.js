@@ -7,6 +7,7 @@ import {
   DEDUPE_KEY_PREFIX,
   FORWARDED_TTL_SECONDS,
   findEffectiveInterceptRule,
+  holdLoginCode,
   interceptLeaseCoordinator,
 } from './intercept-lease.js';
 import {
@@ -142,10 +143,29 @@ async function dedupeStage(ctx) {
   return { done: false };
 }
 
+function telegramChunks(message) {
+  return splitTelegramText(buildTelegramText({
+    title: message.title || '短信转发',
+    sourceLabel: message.sourceLabel,
+    sender: message.sender,
+    sentAt: message.sentAt,
+    body: message.body,
+    text: message.text,
+  }));
+}
+
 async function interceptStage(ctx) {
   const { env, message, keys } = ctx;
   const intercept = await findEffectiveInterceptRule(message, env);
   const interceptRule = intercept.rule;
+  // Hold first, then show the code to the holder: it may end the lease as soon
+  // as it can read the code.
+  if (intercept.hold && await holdLoginCode(env, { lease: intercept.hold, keys, chunks: telegramChunks(message) })) {
+    await storeInboxMessage(env, message);
+    await putDedupeKeys(keys, 'intercept:login-code', env);
+    console.log(JSON.stringify({ event: 'intercept_decision', decision: 'held', leased: true, presets: intercept.presets }));
+    return { done: true, outcome: 'intercepted' };
+  }
   if (interceptRule) {
     if (interceptShouldStore(interceptRule)) {
       await storeInboxMessage(env, message);
@@ -205,20 +225,12 @@ async function deliverTelegramStage(ctx) {
   const { env, message, keys } = ctx;
   requireEnv(env, 'TELEGRAM_BOT_TOKEN');
   requireEnv(env, 'TELEGRAM_CHAT_ID');
-  const telegramMessage = {
-    title: message.title || '短信转发',
-    sourceLabel: message.sourceLabel,
-    sender: message.sender,
-    sentAt: message.sentAt,
-    body: message.body,
-    text: message.text,
-  };
   const response = await interceptLeaseCoordinator(env, 'sms-delivery').fetch(new Request(
     'https://intercept-leases.internal/deliver',
     {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ keys, chunks: splitTelegramText(buildTelegramText(telegramMessage)) }),
+      body: JSON.stringify({ keys, chunks: telegramChunks(message) }),
     },
   ));
   const result = await response.json();
