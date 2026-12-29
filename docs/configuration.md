@@ -188,8 +188,8 @@ DELETE /intercepts/leases/<preset>/<lease-id>
 Authorization: Bearer <INBOX_TOKEN>
 ```
 
-Supported presets are `telecom-claim-silent`, `guangdong-sso-auth`, and
-`womail-login`. Lease
+Supported presets are `telecom-claim-silent`, `guangdong-sso-auth`,
+`womail-login`, and `login-code`. Lease
 IDs may contain letters, numbers, dots, underscores, and hyphens. Each lease is
 stored independently in a strongly consistent Durable Object, so activation is
 visible before the acquire request returns.
@@ -209,6 +209,23 @@ apply, so other messages forward normally.
 
 Lease writes accept only a bearer token; query-string authentication is not
 accepted. Reading `/messages` keeps its existing authentication behavior.
+
+### Held login codes
+
+`login-code` serves a program that signs in for the owner and reads the code
+itself. The lease names the words that identify the expected message:
+
+```http
+PUT /intercepts/leases/login-code/<lease-id>
+
+{"ttlSeconds":120,"words":["Example Bank"]}
+```
+
+A verification-code SMS that contains one of the words goes to the protected
+inbox and is held back from Telegram. Other messages are forwarded normally.
+Releasing the lease with `{"codeRead":true}` drops the held message. Any other
+release, or the end of the lease (at most five minutes), delivers it to
+Telegram, so a code that was not read is never lost.
 
 ## Protected inbox
 

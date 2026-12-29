@@ -15,7 +15,9 @@ export function memoryDurableObjects(Coordinator, env) {
       list: async ({ prefix = '' } = {}) => new Map([...values].filter(([key]) => key.startsWith(prefix))),
     });
     const storage = {
-      ...view(data), data, failTransactions: false,
+      ...view(data), data, failTransactions: false, alarmAt: null,
+      getAlarm: async () => storage.alarmAt,
+      setAlarm: async time => { storage.alarmAt = time; },
       transaction(callback) {
         const result = tail.then(async () => {
           if (storage.failTransactions) throw new Error('synthetic storage unavailable');
@@ -32,14 +34,21 @@ export function memoryDurableObjects(Coordinator, env) {
     stores.set(name, storage);
     return storage;
   }
+  function instance(name) {
+    if (!instances.has(name)) instances.set(name, new Coordinator({ storage: storageFor(name) }, env));
+    return instances.get(name);
+  }
   return {
     storageFor,
+    async runAlarm(name) {
+      storageFor(name).alarmAt = null;
+      await instance(name).alarm();
+    },
     rebuild(name) { instances.delete(name); },
     getByName(name) {
       return {
         fetch(request) {
-          if (!instances.has(name)) instances.set(name, new Coordinator({ storage: storageFor(name) }, env));
-          return instances.get(name).fetch(typeof request === 'string' ? new Request(request) : request);
+          return instance(name).fetch(typeof request === 'string' ? new Request(request) : request);
         },
       };
     },
