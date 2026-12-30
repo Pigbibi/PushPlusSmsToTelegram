@@ -165,6 +165,12 @@ function messageMatchesRule(message, rule) {
   const textIncludesAny = collectValues(rule, ['textIncludesAny', 'bodyIncludesAny']);
   if (textIncludesAny.length && !includesAny(text, textIncludesAny)) return false;
 
+  const textIncludesAnyGroups = Array.isArray(rule.textIncludesAnyGroups) ? rule.textIncludesAnyGroups : [];
+  for (const group of textIncludesAnyGroups) {
+    const values = listValue(group);
+    if (values.length && !includesAny(text, values)) return false;
+  }
+
   const textExcludesAny = collectValues(rule, ['textExcludes', 'textExcludesAny', 'bodyExcludes', 'bodyExcludesAny']);
   if (textExcludesAny.length && includesAny(text, textExcludesAny)) return false;
 
@@ -236,7 +242,8 @@ function womailLoginPresetRules(env, { leased = false } = {}) {
 }
 
 function hotline12345RoutinePresetRules() {
-  const textExcludesAny = ['验证码', '不予受理', '退回', '补正'];
+  const textExcludesAny = ['验证码', '不予受理', '退回', '补正', '缺少必要信息'];
+  const extensionPhrases = ['申请延期处理', '申请延期', '延期处理', '延期办理', '现延期到', '延期至', '延长办理'];
   return [
     {
       name: 'hotline-12345-gd-accepted',
@@ -278,14 +285,17 @@ function hotline12345RoutinePresetRules() {
       name: 'hotline-12345-gd-extended',
       action: 'silence',
       textIncludesAll: ['【广东省12345热线平台】', '编号'],
-      textIncludesAny: ['申请延期处理', '延期处理', '延期办理'],
+      textIncludesAny: extensionPhrases,
       textExcludesAny,
     },
     {
       name: 'hotline-12345-gz-extended',
       action: 'silence',
-      textIncludesAll: ['【广州政务】', '广州12345'],
-      textIncludesAny: ['申请延期', '延期处理', '延期办理'],
+      textIncludesAll: ['【广州政务】'],
+      textIncludesAnyGroups: [
+        ['广州12345', '工单', '事项编号', '编号01'],
+        extensionPhrases,
+      ],
       textExcludesAny,
     },
     {

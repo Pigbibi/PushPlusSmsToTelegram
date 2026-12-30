@@ -370,6 +370,22 @@ test('hotline-12345-routine-silent silences routine templates without storing or
   assert.equal(interceptShouldSilence(gzExtended), true);
   assert.equal(interceptShouldStore(gzExtended), false);
 
+  const gzDistrictExtended = findInterceptRule(
+    '【广州政务】广州市示例区人民政府提醒，工单01260000000000000009因情况复杂需进一步调处，现延期到2026-12-31。',
+    rules,
+  );
+  assert.equal(gzDistrictExtended?.name, 'hotline-12345-gz-extended');
+  assert.equal(interceptShouldSilence(gzDistrictExtended), true);
+  assert.equal(interceptShouldStore(gzDistrictExtended), false);
+
+  const gzDistrictLongExtended = findInterceptRule(
+    '【广州政务】广州市示例区人民政府提醒，工单01260000000000000010因经过深入调查和分析，需要额外的10天时间进行进一步的核查和分析，因此我们需作延期处理。现延期到2027-01-10。',
+    rules,
+  );
+  assert.equal(gzDistrictLongExtended?.name, 'hotline-12345-gz-extended');
+  assert.equal(interceptShouldSilence(gzDistrictLongExtended), true);
+  assert.equal(interceptShouldStore(gzDistrictLongExtended), false);
+
   const gzProgress = findInterceptRule(
     '【广州政务】您反映的事项（编号01260000000000000008）已有进度，请通过微信“广州12345”个人中心查询，并在5天内评价',
     rules,
@@ -413,6 +429,17 @@ test('hotline-12345-routine-silent silences routine templates without storing or
   );
   assert.equal(
     findInterceptRule('【广州政务】您的事项（编号0126000000000000002）已收到，需补正材料，可在微信广州12345个人中心查进度。', rules),
+    null,
+  );
+  assert.equal(
+    findInterceptRule(
+      '【广州政务】您好，您反映的事项（编号01260000000000000011）缺少必要信息，需补充，请在3天内通过门户网站补充完善后重新提交。',
+      rules,
+    ),
+    null,
+  );
+  assert.equal(
+    findInterceptRule('【广州政务】政务大厅清明节放假安排现延期到下周公布。', rules),
     null,
   );
 });
